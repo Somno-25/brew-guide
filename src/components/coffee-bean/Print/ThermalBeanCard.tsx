@@ -25,10 +25,16 @@ import { modalHistory } from '@/lib/hooks/useModalHistory';
 import type { CoffeeBean } from '@/types/app';
 import { beanCardFields, type BeanCardFields } from './thermalCardFields';
 
+/**
+ * 面板只列面向热敏纸的黑白模板。原生 CardTemplate 里还有纸感豆卡、深色档案两套彩色模板，
+ * 它们是为电子卡设计的，打印时只能按阈值硬转黑白，所以这里不列出。
+ */
 const templates = [
-  { value: '纸感豆卡', label: '纸感' },
-  { value: '深色档案', label: '档案' },
   { value: '热敏豆签', label: '热敏' },
+  { value: '大字标', label: '大字' },
+  { value: '规格表', label: '规格' },
+  { value: '日期牌', label: '日期' },
+  { value: '批号牌', label: '批号' },
 ] as const;
 type Template = (typeof templates)[number]['value'];
 
@@ -369,17 +375,6 @@ export default function ThermalBeanCard({
     };
   }, [available, printer, request]);
 
-  const changeTemplate = useCallback((next: Template) => {
-    setTemplate(next);
-    // 模板与尺寸联动，对照原豆卡 CardPreviewView：切换模板时换到对应的默认尺寸
-    setSize(previous => {
-      const thermal = isThermalSize(previous);
-      if (next === '热敏豆签' && !thermal) return '40×30mm';
-      if (next !== '热敏豆签' && thermal) return '3:4';
-      return previous;
-    });
-  }, []);
-
   const printable = isThermalSize(size);
 
   const print = useCallback(async () => {
@@ -549,11 +544,6 @@ export default function ThermalBeanCard({
                   </p>
                 )}
               </div>
-              {template === '深色档案' && (
-                <p className={hintTextClass}>
-                  深色底在热敏纸上会糊成一片，打印时会改用黑字白底的版本。
-                </p>
-              )}
 
               {/* 模板与尺寸各自带标签，标签在选项上方（设置页「顶部边距」等行的排法） */}
               <SettingGroup>
@@ -564,7 +554,7 @@ export default function ThermalBeanCard({
                         key={option.value}
                         selected={template === option.value}
                         disabled={printing}
-                        onClick={() => changeTemplate(option.value)}
+                        onClick={() => setTemplate(option.value)}
                       >
                         {option.label}
                       </Chip>

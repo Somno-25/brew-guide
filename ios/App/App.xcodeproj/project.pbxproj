@@ -24,6 +24,7 @@
 		28BF195A27AA417BAEE6D213 /* CardSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28BF195A27AA417BAEE6D113 /* CardSpec.swift */; };
 		28BF195A27AA417BAEE6D214 /* ThermalCardRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28BF195A27AA417BAEE6D114 /* ThermalCardRenderer.swift */; };
 		28BF195A27AA417BAEE6D215 /* BeanDims.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28BF195A27AA417BAEE6D115 /* BeanDims.swift */; };
+		28BF195A27AA417BAEE6D216 /* InkCardViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28BF195A27AA417BAEE6D116 /* InkCardViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -48,6 +49,7 @@
 		28BF195A27AA417BAEE6D113 /* CardSpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardSpec.swift; sourceTree = "<group>"; };
 		28BF195A27AA417BAEE6D114 /* ThermalCardRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThermalCardRenderer.swift; sourceTree = "<group>"; };
 		28BF195A27AA417BAEE6D115 /* BeanDims.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeanDims.swift; sourceTree = "<group>"; };
+		28BF195A27AA417BAEE6D116 /* InkCardViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkCardViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -92,6 +94,7 @@
 				28BF195A27AA417BAEE6D113 /* CardSpec.swift */,
 				28BF195A27AA417BAEE6D112 /* CardStyle.swift */,
 				28BF195A27AA417BAEE6D111 /* CardCanvasView.swift */,
+				28BF195A27AA417BAEE6D116 /* InkCardViews.swift */,
 				28BF195A27AA417BAEE6D102 /* SupvanLZMA.swift */,
 				28BF195A27AA417BAEE6D101 /* SupvanProtocol.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -242,6 +245,7 @@
 				6C2A4B4B2DFE4F2E8C4D0F03 /* SceneDelegate.swift in Sources */,
 				28BF195A27AA417BAEE6D203 /* ThermalPrinterPlugin.swift in Sources */,
 				28BF195A27AA417BAEE6D215 /* BeanDims.swift in Sources */,
+				28BF195A27AA417BAEE6D216 /* InkCardViews.swift in Sources */,
 				28BF195A27AA417BAEE6D214 /* ThermalCardRenderer.swift in Sources */,
 				28BF195A27AA417BAEE6D213 /* CardSpec.swift in Sources */,
 				28BF195A27AA417BAEE6D212 /* CardStyle.swift in Sources */,

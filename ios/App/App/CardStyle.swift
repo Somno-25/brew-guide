@@ -1,11 +1,18 @@
 import Foundation
 import CoreGraphics
 
-/// 豆卡模板：三套精品馆克制风格，全部用纯 SwiftUI 原生绘制。
+/// 豆卡模板，全部用纯 SwiftUI 原生绘制。
+///
+/// 前两套是为电子卡设计的彩色模板：热敏打印面板不再列出（打印时只能按阈值硬转黑白），
+/// 实现保留。后五套是面向 203 DPI 热敏纸的黑白模板。
 enum CardTemplate: String, Codable, CaseIterable, Identifiable {
     case paper   = "纸感豆卡"
     case archive = "深色档案"
     case thermal = "热敏豆签"
+    case bigType = "大字标"
+    case specSheet = "规格表"
+    case dateCard = "日期牌"
+    case batchTag = "批号牌"
 
     var id: String { rawValue }
 
@@ -15,6 +22,18 @@ enum CardTemplate: String, Codable, CaseIterable, Identifiable {
         case .paper: return "纸感"
         case .archive: return "档案"
         case .thermal: return "热敏"
+        case .bigType: return "大字"
+        case .specSheet: return "规格"
+        case .dateCard: return "日期"
+        case .batchTag: return "批号"
+        }
+    }
+
+    /// 是否为热敏纸设计的黑白模板。
+    var isInk: Bool {
+        switch self {
+        case .paper, .archive: return false
+        case .thermal, .bigType, .specSheet, .dateCard, .batchTag: return true
         }
     }
 
@@ -28,6 +47,14 @@ enum CardTemplate: String, Codable, CaseIterable, Identifiable {
             self = .archive
         case Self.thermal.rawValue, "thermal":
             self = .thermal
+        case Self.bigType.rawValue, "bigType":
+            self = .bigType
+        case Self.specSheet.rawValue, "specSheet":
+            self = .specSheet
+        case Self.dateCard.rawValue, "dateCard":
+            self = .dateCard
+        case Self.batchTag.rawValue, "batchTag":
+            self = .batchTag
         default:
             self = .paper
         }

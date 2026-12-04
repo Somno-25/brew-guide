@@ -11,7 +11,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Render bean cards to PNG
         run: |
-          swiftc ios/App/App/CardCanvasView.swift ios/App/App/CardSpec.swift ios/App/App/CardStyle.swift \
+          swiftc ios/App/App/CardCanvasView.swift ios/App/App/InkCardViews.swift \
+            ios/App/App/CardSpec.swift ios/App/App/CardStyle.swift \
             ios/App/App/BeanDims.swift scripts/render-cards.swift -o "$RUNNER_TEMP/render-cards"
           "$RUNNER_TEMP/render-cards" "$RUNNER_TEMP/cards"
       - uses: actions/upload-artifact@v4

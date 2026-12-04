@@ -35,7 +35,13 @@ struct RenderCards {
         let manyFlavors = roasted.merging([
             "flavors": ["白桃乌龙", "茉莉花茶", "柑橘", "蜂蜜", "黑巧克力"],
         ]) { _, new in new }
-        let cards: [(name: String, fields: [String: Any], template: CardTemplate, size: CardSize, inkOnPaper: Bool)] = [
+        // 超长参数 + 五个风味词同时出现：横版最容易放不下
+        let stress = longMeta.merging([
+            "flavors": ["白桃乌龙", "茉莉花茶", "柑橘", "蜂蜜", "黑巧克力"],
+        ]) { _, new in new }
+        typealias Sample = (name: String, fields: [String: Any], template: CardTemplate,
+                            size: CardSize, inkOnPaper: Bool)
+        let baseCards: [Sample] = [
             ("thermal-40x30", roasted, .thermal, .thermal40x30, false),
             ("thermal-40x30-long-meta", longMeta, .thermal, .thermal40x30, false),
             ("thermal-40x30-many-flavors", manyFlavors, .thermal, .thermal40x30, false),
@@ -49,6 +55,20 @@ struct RenderCards {
             ("paper-3x4", roasted, .paper, .portrait, false),
             ("archive-3x4", roasted, .archive, .portrait, false),
         ]
+        // 黑白模板：每款三个纸张尺寸，外加两张边界样例（超长参数 + 五个风味词、超长豆名）
+        let inkTemplates: [(name: String, template: CardTemplate)] = [
+            ("bigtype", .bigType), ("specsheet", .specSheet),
+            ("datecard", .dateCard), ("batchtag", .batchTag),
+        ]
+        var inkCards: [Sample] = []
+        for ink in inkTemplates {
+            inkCards.append(("\(ink.name)-40x30", roasted, ink.template, .thermal40x30, false))
+            inkCards.append(("\(ink.name)-40x60", roasted, ink.template, .thermal40x60, false))
+            inkCards.append(("\(ink.name)-50x70", roasted, ink.template, .thermal50x70, false))
+            inkCards.append(("\(ink.name)-40x30-stress", stress, ink.template, .thermal40x30, false))
+            inkCards.append(("\(ink.name)-40x60-long-name", veryLongName, ink.template, .thermal40x60, false))
+        }
+        let cards = baseCards + inkCards
 
         for card in cards {
             var spec = CardSpec(fields: card.fields,

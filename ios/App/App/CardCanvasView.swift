@@ -37,6 +37,15 @@ struct CardCanvasView: View {
                 ArchiveCardView(spec: spec)
             case .thermal:
                 ThermalLabelView(spec: spec)
+            // 黑白热敏模板，实现在 InkCardViews.swift
+            case .bigType:
+                BigTypeCardView(spec: spec)
+            case .specSheet:
+                SpecSheetCardView(spec: spec)
+            case .dateCard:
+                DateCardView(spec: spec)
+            case .batchTag:
+                BatchTagCardView(spec: spec)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -592,9 +601,9 @@ private struct ThermalLabelView: View {
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(Color.black)
                     } else {
-                        fittedFlowList(metaItems, separator: "·", weight: .medium,
-                                       sizes: [11.5, 10.5, 9.5], maxRows: 2,
-                                       spacing: 3.5, lineSpacing: 2)
+                        InkFlowList(items: metaItems, separator: "·", weight: .medium,
+                                    sizes: [11.5, 10.5, 9.5], maxRows: 2,
+                                    spacing: 3.5, lineSpacing: 2)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -605,9 +614,9 @@ private struct ThermalLabelView: View {
 
                 // 风味主区（放大字号 + .semibold 防笔画堵死，充分利用主区空间）
                 let notes = spec.flavors.isEmpty ? ["待杯测记录"] : spec.flavors
-                fittedFlowList(notes, separator: "/", weight: .semibold,
-                               sizes: [16.5, 15, 13.5], maxRows: 2,
-                               spacing: 4, lineSpacing: 3)
+                InkFlowList(items: notes, separator: "/", weight: .semibold,
+                            sizes: [16.5, 15, 13.5], maxRows: 2,
+                            spacing: 4, lineSpacing: 3)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
@@ -707,9 +716,9 @@ private struct ThermalLabelView: View {
                         .foregroundStyle(Color.black)
 
                     let notes = spec.flavors.isEmpty ? ["待记录"] : spec.flavors
-                    fittedFlowList(notes, separator: "/", weight: .bold,
-                                   sizes: [14.5, 13.5, 12.5], maxRows: 3,
-                                   spacing: 6, lineSpacing: 3.5)
+                    InkFlowList(items: notes, separator: "/", weight: .bold,
+                                sizes: [14.5, 13.5, 12.5], maxRows: 3,
+                                spacing: 6, lineSpacing: 3.5)
 
                     if !spec.story.isEmpty && !isThermal && !isSquare {
                         Text(spec.story)
@@ -869,37 +878,15 @@ private struct ThermalLabelView: View {
                 .layoutPriority(1)
         }
     }
-
-    /// 逐段排布文字与分隔符：一行放不下时整段换行，分隔符不留在行尾。
-    /// 先用第一档字号，行数超过上限时逐档缩小，最后一档不再限制行数。
-    private func fittedFlowList(_ items: [String], separator: String, weight: Font.Weight,
-                                sizes: [CGFloat], maxRows: Int,
-                                spacing: CGFloat, lineSpacing: CGFloat) -> some View {
-        // 每档的内容与分隔符交替：内容、分隔符、内容……
-        let tokens = items.enumerated().flatMap { index, item -> [String] in
-            index == 0 ? [item] : [separator, item]
-        }
-        return FittedFlowList(tokensPerGroup: tokens.count, spacing: spacing,
-                              lineSpacing: lineSpacing, maxRows: maxRows) {
-            ForEach(sizes.indices, id: \.self) { group in
-                ForEach(tokens.indices, id: \.self) { index in
-                    Text(tokens[index])
-                        .font(.system(size: sizes[group], weight: weight))
-                        .foregroundStyle(Color.black)
-                        .lineLimit(2)
-                }
-            }
-        }
-        .clipped()
-    }
 }
 
 /// 逐段流式排布的字号梯子。子视图按「字号档位」分组平铺，每组包含同样的
 /// 逐段内容（内容与分隔符交替）。优先排第一档，行数超过上限时换下一档更小的
 /// 字号，最后一档始终采用。换行时留在行尾的分隔符移到可见范围之外（使用处
 /// 需配合 clipped），不会出现「… ·」悬在行尾。
+/// 各黑白模板通过 InkCardViews.swift 里的 InkFlowList 使用。
 @available(iOS 16.0, *)
-private struct FittedFlowList: Layout {
+struct FittedFlowList: Layout {
     var tokensPerGroup: Int
     var spacing: CGFloat
     var lineSpacing: CGFloat
@@ -1014,7 +1001,7 @@ private struct FittedFlowList: Layout {
 // MARK: - 条码条（纯 SwiftUI 几何图形，无外部字体依赖）
 
 @available(iOS 16.0, *)
-private struct BarcodeStripView: View {
+struct BarcodeStripView: View {
     let widths: [CGFloat]
     let color: Color
     let height: CGFloat
