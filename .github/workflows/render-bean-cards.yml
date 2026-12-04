@@ -1,0 +1,21 @@
+name: Render bean card references
+
+on:
+  workflow_dispatch:
+
+jobs:
+  render:
+    if: github.repository == 'Somno-25/brew-guide'
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render bean cards to PNG
+        run: |
+          swiftc ios/App/App/CardCanvasView.swift ios/App/App/CardSpec.swift ios/App/App/CardStyle.swift \
+            ios/App/App/BeanDims.swift scripts/render-cards.swift -o "$RUNNER_TEMP/render-cards"
+          "$RUNNER_TEMP/render-cards" "$RUNNER_TEMP/cards"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bean-card-renders
+          path: ${{ runner.temp }}/cards/*.png
+          if-no-files-found: error

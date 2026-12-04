@@ -1,12 +1,10 @@
 
 import AppKit
 import Foundation
-import ImageIO
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Renders reference bean cards to PNG on a macOS host so template changes can be
-/// reviewed without a device. See the iOS release workflow.
+/// reviewed without a device. Run through the "Render bean card references" workflow.
 ///
 /// Draws through an offscreen hosting view rather than `ImageRenderer`: build VMs
 /// have no Metal device, and `ImageRenderer` aborts when it cannot create one.
@@ -43,10 +41,15 @@ struct RenderCards {
                                 style: CardStyle(template: card.template, size: card.size))
             spec.style.inkOnPaper = card.inkOnPaper
             let canvas = card.size.canvasSize
+            let bounds = CGRect(x: 0, y: 0, width: canvas.width * scale, height: canvas.height * scale)
 
-            let hosting = NSHostingView(rootView: CardCanvasView(spec: spec))
-            hosting.frame = CGRect(origin: .zero, size: canvas)
-            let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless],
+            // The view is captured at 1x, so enlarge the card itself to get a detailed image.
+            let cardView = CardCanvasView(spec: spec)
+                .scaleEffect(scale)
+                .frame(width: bounds.width, height: bounds.height)
+            let hosting = NSHostingView(rootView: cardView)
+            hosting.frame = bounds
+            let window = NSWindow(contentRect: bounds, styleMask: [.borderless],
                                   backing: .buffered, defer: false)
             window.contentView = hosting
             hosting.layoutSubtreeIfNeeded()
@@ -54,22 +57,17 @@ struct RenderCards {
             guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
                 fatalError("no bitmap: \(card.name)")
             }
-            bitmap.size = CGSize(width: canvas.width * scale, height: canvas.height * scale)
             hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
-            guard let image = bitmap.cgImage else {
+            guard let png = bitmap.representation(using: .png, properties: [:]) else {
                 fatalError("render failed: \(card.name)")
             }
-
             let url = output.appendingPathComponent("\(card.name).png")
-            guard let destination = CGImageDestinationCreateWithURL(
-                url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-                fatalError("create failed: \(card.name)")
+            do {
+                try png.write(to: url)
+            } catch {
+                fatalError("write failed: \(card.name): \(error)")
             }
-            CGImageDestinationAddImage(destination, image, nil)
-            guard CGImageDestinationFinalize(destination) else {
-                fatalError("write failed: \(card.name)")
-            }
-            print("rendered \(card.name).png \(image.width)x\(image.height)")
+            print("rendered \(card.name).png \(bitmap.pixelsWide)x\(bitmap.pixelsHigh)")
         }
         print("Rendered \(cards.count) bean cards to \(output.path)")
     }
