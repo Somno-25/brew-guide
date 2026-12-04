@@ -133,40 +133,41 @@ struct BigTypeCardView: View {
         }
     }
 
+    /// 竖版：豆名占两行以内，上下两块各留一段弹性空白，内容在标签上分布均匀。
     private var vertical: some View {
         VStack(alignment: .leading, spacing: 0) {
-            InkText(content: spec.displayTitle, size: isThermal ? 36 : 40, weight: .bold)
+            InkText(content: spec.displayTitle, size: isThermal ? 44 : 50, weight: .bold)
                 .lineLimit(2)
-                .minimumScaleFactor(0.55)
-                .lineSpacing(3)
-                .padding(.bottom, 2)
+                .minimumScaleFactor(0.5)
+                .lineSpacing(4)
+                .padding(.bottom, 3)
             InkText(content: spec.defaultHeaderTitle,
-                    size: isThermal ? 10 : 11, weight: .bold, tracking: 1.4)
+                    size: isThermal ? 11.5 : 12.5, weight: .bold, tracking: 1.6)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .padding(.bottom, 3)
-            InkText(content: factLine, size: isThermal ? 11.5 : 12.5, weight: .bold, mono: true)
+                .padding(.bottom, 4)
+            InkText(content: factLine, size: isThermal ? 13.5 : 15, weight: .bold, mono: true)
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
-                .padding(.bottom, isThermal ? 7 : 10)
-            inkRule(3)
-                .padding(.bottom, isThermal ? 9 : 13)
-            Spacer(minLength: 4)
+                .padding(.bottom, isThermal ? 8 : 11)
+            inkRule(4)
+            Spacer(minLength: 6)
             if !metaItems.isEmpty {
                 InkFlowList(items: metaItems, separator: "·", weight: .medium,
-                            sizes: isThermal ? [11, 10.5, 10] : [12, 11.5, 11], maxRows: 2,
-                            spacing: 3.5, lineSpacing: 2.5)
+                            sizes: isThermal ? [13, 12.5, 12] : [14.5, 14, 13.5], maxRows: 2,
+                            spacing: 4, lineSpacing: 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, isThermal ? 6 : 9)
+                    .padding(.bottom, isThermal ? 7 : 10)
             }
             InkFlowList(items: notes, separator: "/", weight: .semibold,
-                        sizes: isThermal ? [17, 15.5, 14] : [19, 17.5, 16], maxRows: 2,
-                        spacing: 4, lineSpacing: 3)
+                        sizes: isThermal ? [22, 20.5, 19] : [24, 22.5, 21], maxRows: 2,
+                        spacing: 5, lineSpacing: 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, isThermal ? 9 : 13)
-            inkRule(3)
-                .padding(.bottom, isThermal ? 7 : 10)
-            InkFooter(spec: spec, height: isThermal ? 14 : 18, bars: 30, text: footerText)
+            Spacer(minLength: 6)
+            inkRule(4)
+                .padding(.bottom, isThermal ? 8 : 11)
+            InkFooter(spec: spec, height: isThermal ? 18 : 22, bars: 26, text: footerText,
+                      textSize: isThermal ? 11 : 12)
         }
         .padding(isThermal ? 14 : 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -284,33 +285,34 @@ struct SpecSheetCardView: View {
     private var vertical: some View {
         VStack(alignment: .leading, spacing: 0) {
             InkText(content: spec.defaultHeaderTitle,
-                    size: isThermal ? 8.5 : 9.5, weight: .bold, tracking: 1.2)
+                    size: isThermal ? 9.5 : 10.5, weight: .bold, tracking: 1.2)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .padding(.bottom, 3)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                InkText(content: spec.displayTitle, size: isThermal ? 19 : 22, weight: .bold)
+                InkText(content: spec.displayTitle, size: isThermal ? 22 : 25, weight: .bold)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 Spacer(minLength: 4)
-                InkText(content: factLine, size: isThermal ? 9 : 10, weight: .bold, mono: true)
+                InkText(content: factLine, size: isThermal ? 10.5 : 11.5, weight: .bold, mono: true)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .layoutPriority(1)
             }
-            .padding(.bottom, isThermal ? 7 : 10)
+            .padding(.bottom, isThermal ? 8 : 11)
             if !rows.isEmpty {
-                table(rowHeight: isThermal ? 26 : 30, labelWidth: isThermal ? 50 : 54,
-                      labelSize: isThermal ? 9.5 : 10.5, valueSize: isThermal ? 11.5 : 12.5)
+                table(rowHeight: isThermal ? 30 : 34, labelWidth: isThermal ? 52 : 56,
+                      labelSize: isThermal ? 10.5 : 11.5, valueSize: isThermal ? 13 : 14)
             }
             Spacer(minLength: 6)
             InkFlowList(items: notes, separator: "/", weight: .bold,
-                        sizes: isThermal ? [14, 13, 12] : [16, 15, 14], maxRows: 2,
+                        sizes: isThermal ? [17, 16, 15] : [19, 18, 17], maxRows: 2,
                         spacing: 5, lineSpacing: 3)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, isThermal ? 7 : 10)
-            InkFooter(spec: spec, height: isThermal ? 13 : 16, bars: 28,
-                      text: [spec.batchCode, spec.score > 0 ? spec.scoreText : spec.weightText])
+                .padding(.bottom, isThermal ? 8 : 11)
+            InkFooter(spec: spec, height: isThermal ? 16 : 20, bars: 26,
+                      text: [spec.batchCode, spec.score > 0 ? spec.scoreText : spec.weightText],
+                      textSize: isThermal ? 11 : 12)
         }
         .padding(isThermal ? 12 : 22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -407,50 +409,50 @@ struct DateCardView: View {
 
     private var vertical: some View {
         VStack(alignment: .leading, spacing: 0) {
-            InkText(content: kicker, size: isThermal ? 9 : 10, weight: .bold, tracking: 2)
+            InkText(content: kicker, size: isThermal ? 10 : 11, weight: .bold, tracking: 2.2)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .padding(.bottom, 1)
-            InkText(content: hero, size: isThermal ? 52 : 58, weight: .bold, mono: true)
+            InkText(content: hero, size: isThermal ? 56 : 62, weight: .bold, mono: true)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .padding(.bottom, 2)
             if hasDate {
-                InkText(content: yearLine, size: isThermal ? 11 : 12, weight: .bold, mono: true)
+                InkText(content: yearLine, size: isThermal ? 13 : 14.5, weight: .bold, mono: true)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .padding(.bottom, isThermal ? 7 : 10)
+                    .padding(.bottom, isThermal ? 8 : 11)
             }
-            inkRule(3)
-                .padding(.bottom, isThermal ? 9 : 13)
-            InkText(content: spec.displayTitle, size: isThermal ? 22 : 26, weight: .bold)
+            inkRule(4)
+                .padding(.bottom, isThermal ? 11 : 15)
+            InkText(content: spec.displayTitle, size: isThermal ? 26 : 30, weight: .bold)
                 .lineLimit(2)
                 .minimumScaleFactor(0.6)
                 .lineSpacing(2)
-                .padding(.bottom, isThermal ? 5 : 8)
+                .padding(.bottom, isThermal ? 6 : 9)
             if !metaItems.isEmpty {
                 InkFlowList(items: metaItems, separator: "·", weight: .medium,
-                            sizes: isThermal ? [11, 10.5, 10] : [12, 11.5, 11], maxRows: 2,
-                            spacing: 3.5, lineSpacing: 2.5)
+                            sizes: isThermal ? [13, 12.5, 12] : [14.5, 14, 13.5], maxRows: 2,
+                            spacing: 4, lineSpacing: 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, isThermal ? 6 : 9)
+                    .padding(.bottom, isThermal ? 7 : 10)
             }
             InkFlowList(items: notes, separator: "/", weight: .semibold,
-                        sizes: isThermal ? [15.5, 14.5, 13.5] : [17.5, 16.5, 15.5], maxRows: 2,
-                        spacing: 4, lineSpacing: 3)
+                        sizes: isThermal ? [20, 18.5, 17] : [22, 20.5, 19], maxRows: 2,
+                        spacing: 5, lineSpacing: 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 6)
             inkRule(1)
-                .padding(.bottom, isThermal ? 5 : 8)
+                .padding(.bottom, isThermal ? 6 : 9)
             if !signatureLine.isEmpty {
                 InkText(content: signatureLine,
-                        size: isThermal ? 9.5 : 10.5, weight: .bold, tracking: 0.6)
+                        size: isThermal ? 11 : 12, weight: .bold, tracking: 0.6)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .padding(.bottom, isThermal ? 5 : 8)
+                    .padding(.bottom, isThermal ? 6 : 9)
             }
-            InkFooter(spec: spec, height: isThermal ? 13 : 16, bars: 28,
-                      text: hasDate ? [spec.batchCode] : [])
+            InkFooter(spec: spec, height: isThermal ? 16 : 20, bars: 26,
+                      text: hasDate ? [spec.batchCode] : [], textSize: isThermal ? 11 : 12)
         }
         .padding(isThermal ? 14 : 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -557,41 +559,42 @@ struct BatchTagCardView: View {
         )
     }
 
+    /// 竖版：批号与评分在上，产地与风味贴着底部，多出来的高度分给两段弹性空白。
     private var vertical: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
-                InkText(content: code, size: isThermal ? 30 : 34, weight: .bold, mono: true)
+                InkText(content: code, size: isThermal ? 34 : 38, weight: .bold, mono: true)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                 Spacer(minLength: 4)
                 if badge != nil {
-                    badgeView(valueSize: isThermal ? 13 : 14)
+                    badgeView(valueSize: isThermal ? 15 : 16)
                 }
             }
-            .padding(.bottom, isThermal ? 6 : 9)
-            inkRule(2.5)
-                .padding(.bottom, isThermal ? 7 : 10)
-            InkText(content: titleLine, size: isThermal ? 18 : 21, weight: .bold)
+            .padding(.bottom, isThermal ? 8 : 11)
+            inkRule(3.5)
+                .padding(.bottom, isThermal ? 10 : 14)
+            InkText(content: titleLine, size: isThermal ? 24 : 27, weight: .bold)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .padding(.bottom, 3)
-            InkText(content: subLine, size: isThermal ? 9.5 : 10.5, weight: .bold, tracking: 0.5)
+                .padding(.bottom, 4)
+            InkText(content: subLine, size: isThermal ? 11 : 12, weight: .bold, tracking: 0.5)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .padding(.bottom, isThermal ? 7 : 10)
+            Spacer(minLength: 6)
             if !metaItems.isEmpty {
                 InkFlowList(items: metaItems, separator: "·", weight: .medium,
-                            sizes: isThermal ? [11, 10.5, 10] : [12, 11.5, 11], maxRows: 2,
-                            spacing: 3.5, lineSpacing: 2.5)
+                            sizes: isThermal ? [13, 12.5, 12] : [14.5, 14, 13.5], maxRows: 2,
+                            spacing: 4, lineSpacing: 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, isThermal ? 6 : 9)
+                    .padding(.bottom, isThermal ? 7 : 10)
             }
             InkFlowList(items: notes, separator: "/", weight: .bold,
-                        sizes: isThermal ? [15, 14, 13] : [17, 16, 15], maxRows: 2,
-                        spacing: 5, lineSpacing: 3)
+                        sizes: isThermal ? [20, 18.5, 17] : [22, 20.5, 19], maxRows: 2,
+                        spacing: 5, lineSpacing: 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 6)
-            InkFooter(spec: spec, height: isThermal ? 14 : 18, bars: 36, text: [])
+            InkFooter(spec: spec, height: isThermal ? 18 : 22, bars: 40, text: [])
         }
         .padding(isThermal ? 14 : 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
