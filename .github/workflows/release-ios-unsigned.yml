@@ -35,6 +35,12 @@ jobs:
             scripts/test-supvan.swift -o "$RUNNER_TEMP/test-supvan"
           "$RUNNER_TEMP/test-supvan"
 
+      - name: Test bean card field mapping
+        run: |
+          swiftc ios/App/App/CardSpec.swift ios/App/App/CardStyle.swift ios/App/App/BeanDims.swift \
+            scripts/test-card-spec.swift -o "$RUNNER_TEMP/test-card-spec"
+          "$RUNNER_TEMP/test-card-spec"
+
       - name: Archive for iPhone with signing disabled
         run: |
           # Start above upstream's iOS build 29. A rerun retains its build number.
