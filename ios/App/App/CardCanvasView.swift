@@ -841,11 +841,12 @@ private struct ThermalLabelView: View {
 
     /// 顶栏：烘焙商名与「烘焙度 · 日期」同排。放不下时先整体改用紧凑字号，
     /// 再放不下才等比缩小（最小到六成），尽量不把名字截成省略号；右边的日期始终完整。
+    /// 缩小档不加字间距：字间距是定值，不随字号缩放，会让系统低估所需宽度而截掉末尾。
     private func adaptiveHeader(titleSize: CGFloat, tracking: CGFloat, metaSize: CGFloat) -> some View {
         ViewThatFits(in: .horizontal) {
             headerLine(titleSize: titleSize, tracking: tracking, metaSize: metaSize)
             headerLine(titleSize: titleSize - 1, tracking: tracking / 2, metaSize: metaSize - 1)
-            headerLine(titleSize: titleSize - 1, tracking: tracking / 2,
+            headerLine(titleSize: titleSize - 1, tracking: 0,
                        metaSize: metaSize - 1, scaleFloor: 0.6)
         }
     }
