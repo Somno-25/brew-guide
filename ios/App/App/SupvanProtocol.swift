@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// 硕方（SUPVAN）T50 / T50 Pro / T50M Pro / T80 蓝牙通信协议层（纯值类型，100% 可单测）。
 ///
@@ -209,21 +210,77 @@ enum SupvanProtocol {
 
     // MARK: - 1-bit 点阵转换与 4096 字节缓冲
 
-    /// Expand row-major, MSB-first label dots into the mirrored 384-dot head.
-    static func rasterize(label: Data, width: Int, height: Int) -> Data? {
-        guard width > 0, width <= t50HeadDots, width.isMultiple(of: 8),
-              height > 0, height <= 560, label.count == width / 8 * height else { return nil }
-        let source = [UInt8](label)
-        let stride = width / 8
-        let offset = (t50HeadDots - width) / 2
-        var packed = [UInt8](repeating: 0, count: height * t50BytesPerLine)
-        for y in 0..<height {
-            for x in 0..<width where source[y * stride + x / 8] & (0x80 >> (x % 8)) != 0 {
-                let dot = offset + width - 1 - x
-                packed[y * t50BytesPerLine + dot / 8] |= 1 << (dot % 8)
+    /// 把 `UIImage` 渲染到精确物理点阵（T50 有效打印宽 384 dots / 48 bytes per line，203 DPI），
+    /// 按硕方打印头方向水平居中 + 镜像（dot 0 位于右侧）并支持毫米级左右/上下微调，最后按列 LSB-first 打包。
+    static func rasterize(image: UIImage,
+                          widthMm: Int,
+                          lengthMm: Int,
+                          headDots: Int = t50HeadDots,
+                          mirror: Bool = true,
+                          threshold: UInt8 = 125,
+                          offsetXmm: Double = 0,
+                          offsetYmm: Double = 0) -> Data? {
+        let targetW = min(headDots, max(8, widthMm * dotsPerMm))
+        let targetH = max(8, lengthMm * dotsPerMm)
+        let bytesPerLine = (headDots + 7) / 8
+
+        var grayPixels = [UInt8](repeating: 255, count: targetW * targetH)
+        let colorSpace = CGColorSpaceCreateDeviceGray()
+        let ok: Bool = grayPixels.withUnsafeMutableBytes { buf in
+            guard let base = buf.baseAddress,
+                  let ctx = CGContext(data: base,
+                                      width: targetW,
+                                      height: targetH,
+                                      bitsPerComponent: 8,
+                                      bytesPerRow: targetW,
+                                      space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else {
+                return false
+            }
+            ctx.setFillColor(gray: 1.0, alpha: 1.0)
+            ctx.fill(CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            let srcW = image.cgImage?.width ?? 0
+            let isExact1to1 = abs(srcW - targetW) <= 2
+            ctx.interpolationQuality = isExact1to1 ? .none : .high
+
+            // UIImage 用 UIKit 坐标翻转画进灰度上下文，保证文字正向且等比完整落入贴纸范围
+            UIGraphicsPushContext(ctx)
+            ctx.translateBy(x: 0, y: CGFloat(targetH))
+            ctx.scaleBy(x: 1, y: -1)
+            image.draw(in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            UIGraphicsPopContext()
+            return true
+        }
+        guard ok else { return nil }
+
+        let headOffset = (headDots - targetW) / 2
+        let dxDots = Int((offsetXmm * Double(dotsPerMm)).rounded())
+        let dyDots = Int((offsetYmm * Double(dotsPerMm)).rounded())
+        let maxOutH = targetH + max(0, dyDots)
+        var packed = [UInt8](repeating: 0, count: maxOutH * bytesPerLine)
+        var lastInkRow = targetH - 1
+
+        for y in 0..<targetH {
+            let dstY = y + dyDots
+            guard dstY >= 0 && dstY < maxOutH else { continue }
+            let rowBase = dstY * bytesPerLine
+            let srcBase = y * targetW
+            var rowHasInk = false
+            for x in 0..<targetW {
+                if grayPixels[srcBase + x] < threshold {
+                    let dot = (mirror ? (targetW - 1 - x - dxDots) : (x + dxDots)) + headOffset
+                    if dot >= 0 && dot < headDots {
+                        packed[rowBase + (dot >> 3)] |= UInt8(1 << (dot & 7))
+                        rowHasInk = true
+                    }
+                }
+            }
+            if rowHasInk && dstY > lastInkRow {
+                lastInkRow = dstY
             }
         }
-        return Data(packed)
+        let finalH = min(maxOutH, max(targetH, lastInkRow + 2))
+        return Data(packed.prefix(finalH * bytesPerLine))
     }
 
     /// 构造 4096 字节带校验和的打印缓冲列表（对齐 `t5080.ts:buildT5080Buffers`）。

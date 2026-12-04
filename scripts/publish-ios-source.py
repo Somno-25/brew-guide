@@ -51,7 +51,7 @@ def main():
     raw = f"https://raw.githubusercontent.com/{repo}"
     source_url = f"{raw}/source/source.json"
     icon_url = f"{raw}/source/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
-    description = "Brew Guide 咖啡豆管理、40×30 mm 热敏豆卡和硕方 T50 Pro 蓝牙直打。"
+    description = "使用 Brew Guide 豆库生成纸感、深色档案和热敏豆卡，支持硕方 T50 Pro 蓝牙直打。"
     current = {
         "version": version,
         "buildVersion": build,

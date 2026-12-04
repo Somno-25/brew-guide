@@ -1,143 +1,99 @@
 'use client';
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import ResponsiveModal from '@/components/common/ui/ResponsiveModal';
-import { modalHistory } from '@/lib/hooks/useModalHistory';
 import {
   getComponentFieldValue,
   getComponentOriginDisplay,
 } from '@/lib/coffee-beans/beanFields';
+import { modalHistory } from '@/lib/hooks/useModalHistory';
 import type { CoffeeBean } from '@/types/app';
+
+const templates = ['纸感豆卡', '深色档案', '热敏豆签'] as const;
+const papers = ['40×30mm', '50×70mm', '40×60mm'] as const;
+const sizes = {
+  '3:4': [360, 480],
+  '1:1': [380, 380],
+  '9:16': [360, 640],
+  '40×30mm': [280, 210],
+  '50×70mm': [260, 364],
+  '40×60mm': [240, 360],
+} as const;
+type Template = (typeof templates)[number];
+type Paper = (typeof papers)[number];
+type Size = keyof typeof sizes;
+
+function cardFields(bean: CoffeeBean) {
+  const isGreenBean = bean.beanState === 'green';
+  const parts = bean.blendComponents ?? [];
+  const component = parts[0];
+  const region = getComponentFieldValue(component, 'region');
+  const country = getComponentFieldValue(component, 'country');
+  const date = (isGreenBean ? bean.purchaseDate : bean.roastDate) ?? '';
+  const batch = getComponentFieldValue(component, 'batch');
+  return {
+    isGreenBean,
+    isBlend: parts.length > 1 || (bean.sourceGreenBeanIds?.length ?? 0) > 1,
+    blendSummary: parts
+      .map(part =>
+        [
+          getComponentOriginDisplay(part),
+          part.percentage ? part.percentage + '%' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
+      )
+      .filter(Boolean)
+      .join(' · '),
+    name: bean.name.trim(),
+    country:
+      country || (!region ? getComponentFieldValue(component, 'origin') : ''),
+    region,
+    farm: getComponentFieldValue(component, 'estate'),
+    altitude: getComponentFieldValue(component, 'altitude'),
+    variety: getComponentFieldValue(component, 'variety'),
+    process: getComponentFieldValue(component, 'process'),
+    roast: isGreenBean ? '生豆' : (bean.roastLevel?.trim() ?? ''),
+    dateText: date.replaceAll('-', '.'),
+    batchCode:
+      batch ||
+      (date
+        ? (isGreenBean ? 'G' : 'R') + date.replaceAll('-', '').slice(2)
+        : ''),
+    weightText: bean.capacity?.trim() ? bean.capacity.trim() + 'g' : '',
+    story: bean.notes?.trim() ?? '',
+    roasterSignature: bean.roaster?.trim() ?? '',
+    flavors: (bean.flavor ?? [])
+      .map(flavor => flavor.trim())
+      .filter(Boolean)
+      .slice(0, 8),
+  };
+}
 
 interface PrinterDevice {
   id: string;
   name: string;
+  rssi: number;
+  likelyPrinter: boolean;
+}
+
+interface CardRequest {
+  fields: ReturnType<typeof cardFields>;
+  template: Template;
+  size: Size;
 }
 
 const printer = registerPlugin<{
+  renderCard(request: CardRequest): Promise<{ image: string }>;
   scan(): Promise<{ devices: PrinterDevice[] }>;
   connect(options: { id: string }): Promise<void>;
-  printLabel(options: { bitmap: string; ignoreNoChip: boolean }): Promise<void>;
+  printLabel(
+    request: CardRequest & { paper: Paper; ignoreNoChip: boolean }
+  ): Promise<void>;
   disconnect(): Promise<void>;
 }>('ThermalPrinter');
-
-const width = 320;
-const height = 240;
-const inset = 16;
-const textWidth = width - inset * 2;
-
-function cardFields(bean: CoffeeBean) {
-  const green = bean.beanState === 'green';
-  const components = bean.blendComponents ?? [];
-  const blend =
-    components.length > 1 || (bean.sourceGreenBeanIds?.length ?? 0) > 1;
-  const batch =
-    !green &&
-    Boolean(bean.sourceGreenBeanId || bean.sourceGreenBeanIds?.length);
-  const origin = blend
-    ? components
-        .map(component =>
-          [
-            getComponentFieldValue(component, 'country') ||
-              getComponentOriginDisplay(component),
-            component.percentage ? component.percentage + '%' : '',
-          ]
-            .filter(Boolean)
-            .join(' ')
-        )
-        .filter(Boolean)
-        .join(' / ')
-    : [
-        getComponentOriginDisplay(components[0]),
-        getComponentFieldValue(components[0], 'process'),
-      ]
-        .filter(Boolean)
-        .join(' · ');
-  return {
-    kind: [green ? '生豆' : '熟豆', blend && '拼配', batch && '炉次']
-      .filter(Boolean)
-      .join(' / '),
-    name: bean.name.trim() || '未命名咖啡豆',
-    details: [
-      bean.roaster?.trim(),
-      !green &&
-        [bean.roastDate?.trim(), bean.roastLevel?.trim()]
-          .filter(Boolean)
-          .join(' · '),
-      origin,
-      (bean.flavor ?? [])
-        .map(value => value.trim())
-        .filter(Boolean)
-        .slice(0, 4)
-        .join(' · '),
-    ].filter((value): value is string => Boolean(value)),
-  };
-}
-
-function fitText(
-  context: CanvasRenderingContext2D,
-  text: string,
-  maxLines: number
-) {
-  const lines: string[] = [];
-  let line = '';
-  for (const character of text.trim().replace(/\s+/g, ' ')) {
-    if (context.measureText(line + character).width <= textWidth) {
-      line += character;
-    } else if (lines.length + 1 === maxLines) {
-      while (line && context.measureText(line + '…').width > textWidth) {
-        line = Array.from(line).slice(0, -1).join('');
-      }
-      return [...lines, line.trimEnd() + '…'];
-    } else {
-      lines.push(line.trimEnd());
-      line = character.trimStart();
-    }
-  }
-  return [...lines, line];
-}
-
-function drawCard(canvas: HTMLCanvasElement, bean: CoffeeBean) {
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  if (!context) throw new Error('无法生成热敏豆卡');
-
-  const fields = cardFields(bean);
-  context.fillStyle = 'white';
-  context.fillRect(0, 0, width, height);
-  context.fillStyle = 'black';
-  context.textBaseline = 'top';
-  context.font = '700 18px system-ui, sans-serif';
-  context.fillText(fields.kind, inset, 14);
-
-  context.font = '700 30px system-ui, sans-serif';
-  const titleLines = fitText(context, fields.name, 2);
-  titleLines.forEach((line, index) =>
-    context.fillText(line, inset, 44 + index * 35)
-  );
-
-  const ruleY = 48 + titleLines.length * 35;
-  context.fillRect(inset, ruleY, textWidth, 2);
-  context.font = '600 19px system-ui, sans-serif';
-  fields.details.forEach((text, index) => {
-    context.fillText(
-      fitText(context, text, 1)[0],
-      inset,
-      ruleY + 10 + index * 25
-    );
-  });
-
-  const image = context.getImageData(0, 0, width, height);
-  const bytes = new Uint8Array((width * height) / 8);
-  for (let pixel = 0; pixel < width * height; pixel++) {
-    const offset = pixel * 4;
-    const ink = image.data[offset] < 125;
-    if (ink) bytes[pixel >> 3] |= 0x80 >> (pixel % 8);
-    image.data.fill(ink ? 0 : 255, offset, offset + 3);
-  }
-  context.putImageData(image, 0, 0);
-  return btoa(String.fromCharCode(...bytes));
-}
 
 const buttonClass =
   'rounded-lg border border-neutral-300 px-4 py-2 text-sm disabled:opacity-50 dark:border-neutral-700';
@@ -149,13 +105,23 @@ export default function ThermalBeanCard({
   bean: CoffeeBean;
   onClose: () => void;
 }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
   const active = useRef(false);
   const pending = useRef(false);
-  const [bitmap, setBitmap] = useState('');
-  const native =
-    Capacitor.getPlatform() === 'ios' &&
-    Capacitor.isPluginAvailable('ThermalPrinter');
+  const ios = Capacitor.getPlatform() === 'ios';
+  const native = ios && Capacitor.isPluginAvailable('ThermalPrinter');
+  const [template, setTemplate] = useState<Template>('热敏豆签');
+  const [size, setSize] = useState<Size>('40×30mm');
+  const request = useMemo(
+    () => ({ fields: cardFields(bean), template, size }),
+    [bean, template, size]
+  );
+  const [preview, setPreview] = useState<{
+    request: CardRequest;
+    image?: string;
+    error?: string;
+  }>();
+  const currentPreview = preview?.request === request ? preview : undefined;
+  const paper = papers.find(option => option === size) ?? '40×30mm';
   const [devices, setDevices] = useState<PrinterDevice[]>([]);
   const [connected, setConnected] = useState<PrinterDevice>();
   const [ignoreNoChip, setIgnoreNoChip] = useState(false);
@@ -171,14 +137,24 @@ export default function ThermalBeanCard({
   }, [native]);
 
   useEffect(() => {
-    if (!canvas.current) return;
-    try {
-      setBitmap(drawCard(canvas.current, bean));
-    } catch {
-      setBitmap('');
-      setMessage('无法生成热敏豆卡');
-    }
-  }, [bean]);
+    if (!native) return;
+    let current = true;
+    void printer.renderCard(request).then(
+      ({ image }) => {
+        if (current) setPreview({ request, image });
+      },
+      (error: unknown) => {
+        if (current)
+          setPreview({
+            request,
+            error: error instanceof Error ? error.message : String(error),
+          });
+      }
+    );
+    return () => {
+      current = false;
+    };
+  }, [native, request]);
 
   async function run(status: string, action: () => Promise<void>) {
     if (pending.current) return;
@@ -200,14 +176,12 @@ export default function ThermalBeanCard({
   }
 
   return (
-    <ResponsiveModal isOpen onClose={onClose} drawerHeight="auto">
+    <ResponsiveModal isOpen onClose={onClose} drawerHeight="85vh">
       <section className="mx-auto flex max-w-md flex-col gap-4 p-5">
         <header className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-medium">热敏豆卡</h2>
-            <p className="text-xs text-neutral-500">
-              40 × 30 mm · 203 DPI · 硕方 T50 Pro
-            </p>
+            <h2 className="text-lg font-medium">豆卡预览与热敏打印</h2>
+            <p className="text-xs text-neutral-500">203 DPI · 硕方 T50 Pro</p>
           </div>
           <button
             type="button"
@@ -218,19 +192,69 @@ export default function ThermalBeanCard({
           </button>
         </header>
 
-        <canvas
-          ref={canvas}
-          width={width}
-          height={height}
-          aria-label={bean.name + '的黑白热敏豆卡预览'}
-          className="mx-auto h-auto w-full max-w-80 rounded border border-neutral-300 bg-white [image-rendering:pixelated]"
-        />
-
         {native ? (
           <>
+            <div className="flex flex-wrap gap-3">
+              <label className="flex flex-col gap-1 text-sm">
+                模板
+                <select
+                  className={buttonClass}
+                  value={template}
+                  disabled={busy}
+                  onChange={event =>
+                    setTemplate(event.target.value as Template)
+                  }
+                >
+                  {templates.map(option => (
+                    <option key={option}>{option}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                尺寸
+                <select
+                  className={buttonClass}
+                  value={size}
+                  disabled={busy}
+                  onChange={event => setSize(event.target.value as Size)}
+                >
+                  {Object.keys(sizes).map(option => (
+                    <option key={option}>{option}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {currentPreview?.image ? (
+              <Image
+                unoptimized
+                src={'data:image/png;base64,' + currentPreview.image}
+                alt={bean.name + ' · ' + template}
+                width={sizes[size][0]}
+                height={sizes[size][1]}
+                className="mx-auto h-auto max-h-[48vh] w-auto max-w-full rounded-lg border border-neutral-300 object-contain"
+              />
+            ) : (
+              <p role="status" className="text-sm">
+                {currentPreview?.error ?? '正在绘制豆卡…'}
+              </p>
+            )}
+            {paper !== size && (
+              <p className="text-xs text-neutral-500">
+                当前是电子卡比例，打印时将按比例适配到 40×30 mm 标签。
+              </p>
+            )}
+            {paper === '50×70mm' && (
+              <p className="text-xs text-neutral-500">
+                50 mm 标签采用打印头居中的 48 mm 有效宽度。
+              </p>
+            )}
+
             {connected ? (
               <>
-                <p className="text-sm">已连接 {connected.name}</p>
+                <p className="text-sm">
+                  已连接 {connected.name || '未命名 BLE 设备'}
+                </p>
                 <label className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
@@ -243,15 +267,19 @@ export default function ThermalBeanCard({
                 <button
                   type="button"
                   className={buttonClass}
-                  disabled={busy || !bitmap}
+                  disabled={busy || !currentPreview?.image}
                   onClick={() =>
                     void run('正在打印…', async () => {
-                      await printer.printLabel({ bitmap, ignoreNoChip });
+                      await printer.printLabel({
+                        ...request,
+                        paper,
+                        ignoreNoChip,
+                      });
                       if (active.current) setMessage('打印完成');
                     })
                   }
                 >
-                  打印一张
+                  打印一张（{paper}）
                 </button>
               </>
             ) : (
@@ -261,39 +289,63 @@ export default function ThermalBeanCard({
                   className={buttonClass}
                   disabled={busy}
                   onClick={() =>
-                    void run('正在搜索打印机…', async () => {
-                      setDevices([]);
-                      const result = await printer.scan();
-                      if (!active.current) return;
-                      setDevices(result.devices);
-                      setMessage(
-                        result.devices.length
-                          ? '选择你的 T50 Pro'
-                          : '未找到 T50 Pro，请确认打印机已开机'
-                      );
-                    })
+                    void run(
+                      '正在等待 iOS 蓝牙授权并搜索附近 BLE 设备…',
+                      async () => {
+                        setDevices([]);
+                        const { devices } = await printer.scan();
+                        if (!active.current) return;
+                        setDevices(devices);
+                        const likely = devices.filter(
+                          device => device.likelyPrinter
+                        ).length;
+                        setMessage(
+                          devices.length
+                            ? '扫到 ' +
+                                devices.length +
+                                ' 台 BLE 设备，其中 ' +
+                                likely +
+                                ' 台名称疑似硕方。请按实际广播名选择。'
+                            : '蓝牙已开启，但 8 秒内没有收到附近 BLE 广播。请让打印机保持开机并靠近 iPhone 后重试。'
+                        );
+                      }
+                    )
                   }
                 >
-                  搜索打印机
+                  搜索附近蓝牙设备
                 </button>
-                {devices.map(device => (
-                  <button
-                    type="button"
-                    key={device.id}
-                    className={buttonClass}
-                    disabled={busy}
-                    onClick={() =>
-                      void run('正在连接打印机…', async () => {
-                        await printer.connect({ id: device.id });
-                        if (!active.current) return;
-                        setConnected(device);
-                        setMessage('');
-                      })
-                    }
-                  >
-                    连接 {device.name}
-                  </button>
-                ))}
+                {!!devices.length && (
+                  <ul className="max-h-52 space-y-2 overflow-y-auto">
+                    {devices.map(device => (
+                      <li key={device.id}>
+                        <button
+                          type="button"
+                          className={buttonClass + ' w-full text-left'}
+                          disabled={busy}
+                          onClick={() =>
+                            void run(
+                              '正在连接并核验硕方打印服务…',
+                              async () => {
+                                await printer.connect({ id: device.id });
+                                if (!active.current) return;
+                                setConnected(device);
+                                setMessage('');
+                              }
+                            )
+                          }
+                        >
+                          <span className="block break-words">
+                            {device.name || '未命名 BLE 设备'}
+                          </span>
+                          <span className="text-xs text-neutral-500">
+                            {device.likelyPrinter ? '疑似硕方 · ' : ''}
+                            {device.rssi} dBm · {device.id.slice(-6)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </>
             )}
             {busy && (
@@ -307,8 +359,10 @@ export default function ThermalBeanCard({
             )}
           </>
         ) : (
-          <p className="text-sm text-neutral-500">
-            蓝牙直打可在打包的 Brew Guide iOS 应用中使用。
+          <p role="status" className="text-sm text-neutral-500">
+            {ios
+              ? '豆卡蓝牙插件未注册，请重新安装当前构建。'
+              : '原版豆卡模板与蓝牙打印可在打包的 Brew Guide iOS 应用中使用。'}
           </p>
         )}
         {message && (

@@ -28,7 +28,11 @@ jobs:
 
       - name: Test Supvan protocol fixtures
         run: |
-          swiftc ios/App/App/Supvan{Protocol,LZMA}.swift scripts/test-supvan.swift -o "$RUNNER_TEMP/test-supvan"
+          # The unmodified iOS protocol uses UIKit only for rasterization.
+          sed -e '/^import UIKit$/d' -e '/^    static func rasterize(/,/^    }$/d' \
+            ios/App/App/SupvanProtocol.swift > "$RUNNER_TEMP/SupvanProtocol.swift"
+          swiftc "$RUNNER_TEMP/SupvanProtocol.swift" ios/App/App/SupvanLZMA.swift \
+            scripts/test-supvan.swift -o "$RUNNER_TEMP/test-supvan"
           "$RUNNER_TEMP/test-supvan"
 
       - name: Archive for iPhone with signing disabled
@@ -88,7 +92,7 @@ jobs:
       - name: Publish GitHub release
         run: |
           cat > "$RUNNER_TEMP/release.md" <<'NOTES'
-          Brew Guide 自签安装用未签名 IPA。包含 40×30 mm 热敏豆卡预览及硕方 T50 Pro CoreBluetooth 直打。实际出纸待真机验收。
+          Brew Guide 自签安装用未签名 IPA。包含从 Brew Guide 豆库生成的纸感、深色档案和热敏豆卡，并可通过 CoreBluetooth 搜索附近设备、连上硕方 T50 Pro 后直打。实际出纸待真机验收。
 
           本构建基于 chuthree/brew-guide，采用 GPL-3.0-only。对应源码、许可文本及修改均随本 release 的 Git 标签提供。
           NOTES

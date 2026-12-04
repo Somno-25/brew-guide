@@ -1,8 +1,7 @@
 
 import Foundation
 
-// Run with swiftc ios/App/App/Supvan{Protocol,LZMA}.swift scripts/test-supvan.swift -o /tmp/test-supvan
-// Then run /tmp/test-supvan.
+// See the iOS release workflow for the macOS host build of these protocol fixtures.
 @main
 struct SupvanFixtures {
     static func main() {
@@ -53,14 +52,9 @@ struct SupvanFixtures {
             precondition(SupvanLZMA.decompressAlone(compressed) == sample)
         }
 
-        var label = Data(repeating: 0, count: 40 * 240)
-        label[0] = 0x80          // Leftmost dot in first row.
-        label[2 * 40 + 39] = 1  // Rightmost dot in third row.
-        let lines = SupvanProtocol.rasterize(label: label, width: 320, height: 240)!
-        precondition(lines.count == 48 * 240)
-        precondition(lines[43] == 0x80 && lines[2 * 48 + 4] == 1)
-        precondition(lines.filter { $0 != 0 }.count == 2)
-        precondition(SupvanProtocol.rasterize(label: label.dropLast(), width: 320, height: 240) == nil)
+        var lines = Data(repeating: 0, count: 48 * 240)
+        lines[43] = 0x80
+        lines[2 * 48 + 4] = 1
         let buffers = SupvanProtocol.buildPrintBuffers(lines: lines)
         precondition(buffers.count == 3 && buffers.allSatisfy { $0.count == 4096 })
         precondition(buffers.map { $0[2] } == [2, 0, 12])
@@ -70,6 +64,6 @@ struct SupvanFixtures {
         precondition(job.chunks.allSatisfy { $0.count <= 4096 })
         let restored = job.chunks.reduce(into: Data()) { $0.append(SupvanLZMA.decompressAlone($1)!) }
         precondition(restored == buffers.reduce(into: Data()) { $0.append($1) })
-        print("Supvan commands, frames, status, bitmap and compression fixtures passed")
+        print("Supvan commands, frames, status, print buffers and compression fixtures passed")
     }
 }

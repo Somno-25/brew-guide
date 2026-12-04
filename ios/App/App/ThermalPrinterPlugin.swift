@@ -2,21 +2,28 @@
 import Capacitor
 import CoreBluetooth
 import Foundation
+import OSLog
+import UIKit
 
 @objc(ThermalPrinterPlugin)
 final class ThermalPrinterPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "ThermalPrinterPlugin"
     let jsName = "ThermalPrinter"
-    let pluginMethods: [CAPPluginMethod] = ["scan", "connect", "printLabel", "disconnect"].map {
+    let pluginMethods: [CAPPluginMethod] = ["renderCard", "scan", "connect", "printLabel", "disconnect"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
 
     @MainActor private lazy var printer = SupvanPrinterSession()
+    private let logger = Logger(subsystem: "com.chu3.brewguide", category: "ThermalPrinter")
 
     @objc func scan(_ call: CAPPluginCall) {
         Task { @MainActor in
+            logger.info("ThermalPrinter.scan invoked from Capacitor")
             do { call.resolve(["devices": try await printer.scan()]) }
-            catch { call.reject(error.localizedDescription) }
+            catch {
+                logger.error("Scan failed: \(error.localizedDescription, privacy: .public)")
+                call.reject(error.localizedDescription)
+            }
         }
     }
 
@@ -33,12 +40,33 @@ final class ThermalPrinterPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    private func cardSpec(_ call: CAPPluginCall) -> CardSpec? {
+        guard let fields = call.getObject("fields"),
+              let template = call.getString("template").flatMap(CardTemplate.init(rawValue:)),
+              let size = call.getString("size").flatMap(CardSize.init(rawValue:)) else { return nil }
+        return CardSpec(fields: fields as [String: Any], style: CardStyle(template: template, size: size))
+    }
+
+    @objc func renderCard(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard #available(iOS 16.0, *) else { call.reject("豆卡模板需要 iOS 16 或更新版本"); return }
+            guard let spec = cardSpec(call), let data = ThermalCardRenderer.render(spec)?.pngData() else {
+                call.reject("豆卡预览渲染失败")
+                return
+            }
+            call.resolve(["image": data.base64EncodedString()])
+        }
+    }
+
     @objc func printLabel(_ call: CAPPluginCall) {
         Task { @MainActor in
-            guard let encoded = call.getString("bitmap"), encoded.utf8.count == 12_800,
-                  let label = Data(base64Encoded: encoded),
-                  let lines = SupvanProtocol.rasterize(label: label, width: 320, height: 240) else {
-                call.reject("无效的 40 × 30 mm 标签点阵")
+            guard #available(iOS 16.0, *) else { call.reject("豆卡打印需要 iOS 16 或更新版本"); return }
+            guard let spec = cardSpec(call),
+                  let paper = call.getString("paper").flatMap(CardSize.init(rawValue:)), paper.isThermal,
+                  let image = ThermalCardRenderer.renderForPrint(spec, paper: paper),
+                  let lines = SupvanProtocol.rasterize(image: image, widthMm: Int(paper.millimeters.width),
+                                                       lengthMm: Int(paper.millimeters.height)) else {
+                call.reject("无法生成所选模板的热敏点阵")
                 return
             }
             do {
@@ -64,23 +92,53 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         var errorDescription: String? { message }
     }
 
-    // Service, write and notification IDs in T50 firmware preference order.
-    private static let services: [(CBUUID, CBUUID, CBUUID, CBUUID?)] = [
-        (CBUUID(string: "0000E0FF-3C17-D293-8E48-14FE2E4DA212"), CBUUID(string: "FFE9"), CBUUID(string: "FFE1"), CBUUID(string: "FFEA")),
-        (CBUUID(string: "A002"), CBUUID(string: "C302"), CBUUID(string: "C305"), nil),
-        (CBUUID(string: "FF00"), CBUUID(string: "FF02"), CBUUID(string: "FF01"), nil),
-        (CBUUID(string: "18F0"), CBUUID(string: "2AF1"), CBUUID(string: "2AF0"), nil),
-        (CBUUID(string: "FEE7"), CBUUID(string: "FEC1"), CBUUID(string: "FEC1"), nil)
+    // 5 组硕方已知 GATT 服务（按 T50/T80 优先级排序）
+    private struct ServiceSpec {
+        let service: CBUUID
+        let write: CBUUID
+        let notify: CBUUID
+        let notifyAlt: CBUUID?
+    }
+
+    private static let knownServices: [ServiceSpec] = [
+        ServiceSpec(service: CBUUID(string: "0000e0ff-3c17-d293-8e48-14fe2e4da212"),
+                    write: CBUUID(string: "0000ffe9-0000-1000-8000-00805f9b34fb"),
+                    notify: CBUUID(string: "0000ffe1-0000-1000-8000-00805f9b34fb"),
+                    notifyAlt: CBUUID(string: "0000ffea-0000-1000-8000-00805f9b34fb")),
+        ServiceSpec(service: CBUUID(string: "0000a002-0000-1000-8000-00805f9b34fb"),
+                    write: CBUUID(string: "0000c302-0000-1000-8000-00805f9b34fb"),
+                    notify: CBUUID(string: "0000c305-0000-1000-8000-00805f9b34fb"),
+                    notifyAlt: nil),
+        ServiceSpec(service: CBUUID(string: "0000ff00-0000-1000-8000-00805f9b34fb"),
+                    write: CBUUID(string: "0000ff02-0000-1000-8000-00805f9b34fb"),
+                    notify: CBUUID(string: "0000ff01-0000-1000-8000-00805f9b34fb"),
+                    notifyAlt: nil),
+        ServiceSpec(service: CBUUID(string: "000018f0-0000-1000-8000-00805f9b34fb"),
+                    write: CBUUID(string: "00002af1-0000-1000-8000-00805f9b34fb"),
+                    notify: CBUUID(string: "00002af0-0000-1000-8000-00805f9b34fb"),
+                    notifyAlt: nil),
+        ServiceSpec(service: CBUUID(string: "0000fee7-0000-1000-8000-00805f9b34fb"),
+                    write: CBUUID(string: "0000fec1-0000-1000-8000-00805f9b34fb"),
+                    notify: CBUUID(string: "0000fec1-0000-1000-8000-00805f9b34fb"),
+                    notifyAlt: nil),
     ]
 
-    private static func matches(_ actual: CBUUID, _ expected: CBUUID) -> Bool {
-        if actual == expected { return true }
-        let short = expected.uuidString.uppercased()
-        return short.count == 4 && actual.uuidString.uppercased() == "0000\(short)-0000-1000-8000-00805F9B34FB"
+    private func looksLikeSupvanName(_ name: String) -> Bool {
+        let upper = name.uppercased()
+        return upper.hasPrefix("T0") || upper.hasPrefix("T5") || upper.hasPrefix("T8")
+            || upper.hasPrefix("E1") || upper.contains("SUPVAN") || upper.contains("KATASYMBOL")
     }
 
     private var central: CBCentralManager?
-    private var devices: [UUID: (CBPeripheral, String)] = [:]
+    private struct DiscoveredDevice {
+        let peripheral: CBPeripheral
+        let name: String
+        let rssi: Int
+        let likelyPrinter: Bool
+    }
+
+    private var devices: [DiscoveredDevice] = []
+    private var pendingScan = false
     private var peripheral: CBPeripheral?
     private var writeCharacteristic: CBCharacteristic?
     private var notifications: [CBCharacteristic] = []
@@ -98,7 +156,7 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
     }
 
     func disconnect() {
-        central?.stopScan()
+        stopScan()
         if let peripheral { central?.cancelPeripheralConnection(peripheral) }
         peripheral?.delegate = nil
         central?.delegate = nil
@@ -125,7 +183,7 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         }
     }
 
-    func scan() async throws -> [[String: String]] {
+    func scan() async throws -> [[String: Any]] {
         try begin()
         defer { operating = false }
         disconnect()
@@ -133,17 +191,22 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         let manager = CBCentralManager(delegate: self, queue: .main)
         central = manager
         do {
+            startScan(manager)
+            defer { stopScan() }
             let _: Bool = try await wait(15, PrinterError("等待蓝牙授权或初始化超时")) {
-                manager.state == .poweredOn ? true : nil
+                manager.isScanning ? true : nil
             }
-            manager.scanForPeripherals(withServices: nil, options: nil)
-            defer { manager.stopScan() }
-            let deadline = ProcessInfo.processInfo.systemUptime + 4
-            let _: Bool = try await wait(5, PrinterError("扫描超时")) {
+            let deadline = ProcessInfo.processInfo.systemUptime + 8
+            let _: Bool = try await wait(9, PrinterError("扫描超时")) {
                 ProcessInfo.processInfo.systemUptime >= deadline ? true : nil
             }
-            return devices.values.map { ["id": $0.0.identifier.uuidString, "name": $0.1] }
-                .sorted { ($0["name"] ?? "") < ($1["name"] ?? "") }
+            return devices.sorted {
+                if $0.likelyPrinter != $1.likelyPrinter { return $0.likelyPrinter }
+                return $0.rssi > $1.rssi
+            }.map {
+                ["id": $0.peripheral.identifier.uuidString, "name": $0.name,
+                 "rssi": $0.rssi, "likelyPrinter": $0.likelyPrinter]
+            }
         } catch {
             disconnect()
             throw error
@@ -151,7 +214,7 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
     }
 
     func connect(_ id: UUID) async throws {
-        guard let central, let (device, _) = devices[id], peripheral == nil else {
+        guard let central, let device = devices.first(where: { $0.peripheral.identifier == id })?.peripheral, peripheral == nil else {
             throw PrinterError("请重新搜索并选择打印机")
         }
         try begin()
@@ -261,22 +324,51 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         }
     }
 
+    private func startScan(_ manager: CBCentralManager) {
+        if manager.state == .poweredOn {
+            beginScanNow(manager)
+        } else if manager.state == .unknown || manager.state == .resetting {
+            pendingScan = true
+        } else {
+            centralManagerDidUpdateState(manager)
+        }
+    }
+
+    private func beginScanNow(_ manager: CBCentralManager) {
+        pendingScan = false
+        manager.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+    }
+
+    private func stopScan() {
+        pendingScan = false
+        central?.stopScan()
+    }
+
     func centralManagerDidUpdateState(_ manager: CBCentralManager) {
         guard manager === central else { return }
         switch manager.state {
-        case .poweredOn, .unknown: break
+        case .poweredOn:
+            if pendingScan { beginScanNow(manager) }
+        case .unknown, .resetting: break
         case .poweredOff: linkError = PrinterError("手机蓝牙未开启")
         case .unauthorized: linkError = PrinterError("请在 iPhone 设置中允许 Brew Guide 使用蓝牙")
+        case .unsupported: linkError = PrinterError("当前设备不支持低功耗蓝牙")
         default: linkError = PrinterError("蓝牙暂不可用")
         }
     }
 
     func centralManager(_ manager: CBCentralManager, didDiscover device: CBPeripheral,
                         advertisementData: [String: Any], rssi: NSNumber) {
-        guard manager === central else { return }
+        guard manager === central, manager.isScanning,
+              advertisementData[CBAdvertisementDataIsConnectable] as? Bool != false else { return }
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? device.name ?? ""
-        guard name.uppercased().contains("T50") else { return }
-        devices[device.identifier] = (device, name)
+        let item = DiscoveredDevice(peripheral: device, name: name,
+                                    rssi: rssi.intValue, likelyPrinter: looksLikeSupvanName(name))
+        if let index = devices.firstIndex(where: { $0.peripheral.identifier == device.identifier }) {
+            devices[index] = item
+        } else {
+            devices.append(item)
+        }
     }
 
     func centralManager(_ manager: CBCentralManager, didConnect device: CBPeripheral) {
@@ -297,8 +389,8 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
 
     func peripheral(_ device: CBPeripheral, didDiscoverServices error: Error?) {
         guard device === peripheral else { return }
-        guard error == nil, let service = Self.services.lazy.compactMap({ spec in
-            device.services?.first { Self.matches($0.uuid, spec.0) }
+        guard error == nil, let service = Self.knownServices.lazy.compactMap({ spec in
+            device.services?.first { $0.uuid == spec.service }
         }).first else {
             linkError = error ?? PrinterError("未找到硕方打印服务")
             return
@@ -308,17 +400,17 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
 
     func peripheral(_ device: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard device === peripheral else { return }
-        guard error == nil, let spec = Self.services.first(where: { Self.matches(service.uuid, $0.0) }),
+        guard error == nil, let spec = Self.knownServices.first(where: { service.uuid == $0.service }),
               let write = service.characteristics?.first(where: {
-                  Self.matches($0.uuid, spec.1) && ($0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse))
+                  $0.uuid == spec.write && ($0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse))
               }) else {
             linkError = error ?? PrinterError("未找到可写的硕方打印特征")
             return
         }
         notifications = (service.characteristics ?? []).filter { characteristic in
             let supported = characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate)
-            let alternate = spec.3.map { Self.matches(characteristic.uuid, $0) } ?? false
-            return supported && (Self.matches(characteristic.uuid, spec.2) || alternate)
+            let alternate = characteristic.uuid == spec.notifyAlt
+            return supported && (characteristic.uuid == spec.notify || alternate)
         }
         guard !notifications.isEmpty else {
             linkError = PrinterError("未找到硕方回包特征")
