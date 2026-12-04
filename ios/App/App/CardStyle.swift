@@ -121,4 +121,6 @@ enum CardSize: String, Codable, CaseIterable, Identifiable {
 struct CardStyle: Codable, Hashable {
     var template: CardTemplate = .paper
     var size: CardSize = .portrait
+    /// 深色模板输出到热敏纸时改为黑字白底（整块黑底会糊成一片）。
+    var inkOnPaper: Bool = false
 }

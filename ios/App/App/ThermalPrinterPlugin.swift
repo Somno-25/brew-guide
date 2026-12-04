@@ -64,7 +64,13 @@ final class ThermalPrinterPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func renderCard(_ call: CAPPluginCall) {
         Task { @MainActor in
             guard #available(iOS 16.0, *) else { call.reject("豆卡模板需要 iOS 16 或更新版本"); return }
-            guard let spec = cardSpec(call), let data = ThermalCardRenderer.render(spec)?.pngData() else {
+            guard let spec = cardSpec(call) else {
+                call.reject("豆卡预览渲染失败")
+                return
+            }
+            // 预览按屏幕倍率渲染：1 倍图在 Retina 屏上会被放大三倍，文字发虚
+            let scale = max(2, bridge?.viewController?.traitCollection.displayScale ?? 3)
+            guard let data = ThermalCardRenderer.render(spec, scale: scale)?.pngData() else {
                 call.reject("豆卡预览渲染失败")
                 return
             }

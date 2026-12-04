@@ -12,6 +12,9 @@ enum ThermalCardRenderer {
     }
 
     static func renderForPrint(_ spec: CardSpec, paper: CardSize) -> UIImage? {
+        var spec = spec
+        // 热敏纸上整块深色底会糊成一片，深色档案按黑字白底输出
+        spec.style.inkOnPaper = spec.style.template == .archive
         let dotsPerMm = CGFloat(SupvanProtocol.dotsPerMm)
         let width = min(CGFloat(SupvanProtocol.t50HeadDots), paper.millimeters.width * dotsPerMm)
         let height = paper.millimeters.height * dotsPerMm
@@ -29,16 +32,5 @@ enum ThermalCardRenderer {
             image.draw(in: CGRect(x: (width - content.width) / 2, y: (height - content.height) / 2,
                                   width: content.width, height: content.height))
         }
-    }
-}
-
-extension Color {
-    /// 0xRRGGBB
-    init(hex: UInt32, alpha: Double = 1.0) {
-        self.init(.sRGB,
-                  red: Double((hex >> 16) & 0xFF) / 255,
-                  green: Double((hex >> 8) & 0xFF) / 255,
-                  blue: Double(hex & 0xFF) / 255,
-                  opacity: alpha)
     }
 }

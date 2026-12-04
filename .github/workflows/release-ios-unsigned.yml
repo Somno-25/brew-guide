@@ -41,6 +41,20 @@ jobs:
             scripts/test-card-spec.swift -o "$RUNNER_TEMP/test-card-spec"
           "$RUNNER_TEMP/test-card-spec"
 
+      - name: Render bean card reference images
+        id: render
+        continue-on-error: true
+        run: |
+          swiftc ios/App/App/CardCanvasView.swift ios/App/App/CardSpec.swift ios/App/App/CardStyle.swift \
+            ios/App/App/BeanDims.swift scripts/render-cards.swift -o "$RUNNER_TEMP/render-cards"
+          "$RUNNER_TEMP/render-cards" "$RUNNER_TEMP/cards"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.render.outcome != 'skipped'
+        with:
+          name: bean-card-renders
+          path: ${{ runner.temp }}/cards/*.png
+          if-no-files-found: ignore
+
       - name: Archive for iPhone with signing disabled
         run: |
           # Start above upstream's iOS build 29. A rerun retains its build number.

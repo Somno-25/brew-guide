@@ -42,7 +42,7 @@ struct CardCanvasView: View {
         .frame(width: size.width, height: size.height)
         .clipped()
         // 卡片底色由模板决定，不随手机深浅模式意外反色
-        .environment(\.colorScheme, spec.style.template == .archive ? .dark : .light)
+        .environment(\.colorScheme, spec.style.template == .archive && !spec.style.inkOnPaper ? .dark : .light)
     }
 }
 
@@ -276,11 +276,24 @@ private struct PaperCardView: View {
 private struct ArchiveCardView: View {
     let spec: CardSpec
 
-    private let bg     = Color(hex: 0x151312)
-    private let cream  = Color(hex: 0xEFE8DC)
-    private let stone  = Color(hex: 0x958C80)
-    private let brass  = Color(hex: 0xC6A468)
-    private let line   = Color(hex: 0xEFE8DC).opacity(0.11)
+    // 电子卡：炭黑底 + 奶油白字 + 黄铜线
+    private let darkBg    = Color(hex: 0x151312)
+    private let darkCream = Color(hex: 0xEFE8DC)
+    private let darkStone = Color(hex: 0x958C80)
+    private let darkBrass = Color(hex: 0xC6A468)
+    private let darkLine  = Color(hex: 0xEFE8DC).opacity(0.11)
+    // 热敏纸输出：整块深色底会糊成一片，改用黑字白底，线条与强调色统一为黑
+    private let paperBg   = Color.white
+    private let paperInk  = Color.black
+    private let paperMute = Color(hex: 0x5C554C)
+    // 0.6pt 细线经抗锯齿后覆盖率约七成，线色需接近纯黑才能越过热敏阈值
+    private let paperLine = Color.black.opacity(0.9)
+
+    private var bg: Color { spec.style.inkOnPaper ? paperBg : darkBg }
+    private var cream: Color { spec.style.inkOnPaper ? paperInk : darkCream }
+    private var stone: Color { spec.style.inkOnPaper ? paperMute : darkStone }
+    private var brass: Color { spec.style.inkOnPaper ? paperInk : darkBrass }
+    private var line: Color { spec.style.inkOnPaper ? paperLine : darkLine }
 
     private var isThermal: Bool { spec.style.size.isThermal }
     private var isSquare: Bool { spec.style.size == .square }
@@ -523,24 +536,28 @@ private struct ThermalLabelView: View {
             Color.white
 
             VStack(spacing: 0) {
-                // 反白实心黑顶栏（圆角裁切匹配模切纸边，用 .firstTextBaseline 让纯英文签名与中文日期严格水平齐平）
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(spec.defaultHeaderTitle)
-                        .font(.system(size: 11.5, weight: .bold))
-                        .tracking(0.6)
-                        .foregroundStyle(Color.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                    Spacer(minLength: 4)
-                    Text([spec.roast, spec.dateText].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.system(size: 11.5, weight: .bold).monospacedDigit())
-                        .foregroundStyle(Color.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                // 顶栏文字用黑字白底，下方压一条不承载文字的实心黑条：203 DPI 热敏纸上
+                // 黑底白字的细笔画会糊死（.firstTextBaseline 让纯英文签名与中文日期严格水平齐平）
+                VStack(spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(spec.defaultHeaderTitle)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .tracking(0.6)
+                            .foregroundStyle(Color.black)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Spacer(minLength: 4)
+                        Text([spec.roast, spec.dateText].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                            .foregroundStyle(Color.black)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.top, 6)
+                    .padding(.bottom, 4.5)
+                    headerBar
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5.5)
-                .background(Color.black)
 
                 // 粗豆名 + 右侧净重/评分小章
                 HStack(alignment: .center, spacing: 6) {
@@ -551,12 +568,16 @@ private struct ThermalLabelView: View {
                         .minimumScaleFactor(0.75)
                     Spacer(minLength: 4)
                     if spec.score > 0 {
+                        // 描边徽章：黑底白字的小字在热敏纸上会糊成一团
                         Text("SCA \(String(format: "%.1f", spec.score))")
                             .font(.system(size: 11, weight: .bold).monospacedDigit())
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(Color.black)
                             .padding(.horizontal, 5.5)
-                            .padding(.vertical, 2)
-                            .background(Color.black, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                            .padding(.vertical, 1.5)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .stroke(Color.black, lineWidth: 1.1)
+                            )
                     } else if !spec.weightText.isEmpty {
                         Text(spec.weightText)
                             .font(.system(size: 12, weight: .semibold).monospacedDigit())
@@ -637,24 +658,27 @@ private struct ThermalLabelView: View {
             Color.white
 
             VStack(spacing: 0) {
-                // 反白实心黑顶栏：贴在深浅豆袋上都极有辨识度，热敏模式下自动裁出圆角，基线对齐防止中英一高一低
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(spec.defaultHeaderTitle)
-                        .font(.system(size: isThermal ? 11 : 10, weight: .bold))
-                        .tracking(0.8)
-                        .foregroundStyle(Color.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                    Spacer(minLength: 4)
-                    Text([spec.roast, spec.dateText].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.system(size: isThermal ? 10.5 : 9.5, weight: .bold).monospacedDigit())
-                        .foregroundStyle(Color.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                // 顶栏同上：黑字白底，实心黑条不承载文字
+                VStack(spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(spec.defaultHeaderTitle)
+                            .font(.system(size: isThermal ? 11 : 10, weight: .bold))
+                            .tracking(0.8)
+                            .foregroundStyle(Color.black)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                        Spacer(minLength: 4)
+                        Text([spec.roast, spec.dateText].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.system(size: isThermal ? 10.5 : 9.5, weight: .bold).monospacedDigit())
+                            .foregroundStyle(Color.black)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
+                    .padding(.horizontal, innerPad)
+                    .padding(.top, isThermal ? 7.5 : 8)
+                    .padding(.bottom, isThermal ? 5 : 5.5)
+                    headerBar
                 }
-                .padding(.horizontal, innerPad)
-                .padding(.vertical, isThermal ? 7 : 8)
-                .background(Color.black)
 
                 // 豆名主区
                 VStack(alignment: .leading, spacing: 3) {
@@ -757,14 +781,17 @@ private struct ThermalLabelView: View {
                         VStack(spacing: 1) {
                             Text("SCA")
                                 .font(.system(size: isThermal ? 8 : 7.5, weight: .bold))
-                                .foregroundStyle(Color.white)
+                                .foregroundStyle(Color.black)
                             Text(String(format: "%.1f", spec.score))
                                 .font(.system(size: isThermal ? 12.5 : 13, weight: .bold).monospacedDigit())
-                                .foregroundStyle(Color.white)
+                                .foregroundStyle(Color.black)
                         }
                         .padding(.horizontal, isThermal ? 8 : 9)
                         .padding(.vertical, isThermal ? 4 : 5)
-                        .background(Color.black, in: RoundedRectangle(cornerRadius: isThermal ? 4 : 0, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: isThermal ? 4 : 0, style: .continuous)
+                                .stroke(Color.black, lineWidth: 1.25)
+                        )
                     } else if !spec.weightText.isEmpty {
                         Text(spec.weightText)
                             .font(.system(size: isThermal ? 12.5 : 12.5, weight: .bold).monospacedDigit())
@@ -833,6 +860,11 @@ private struct ThermalLabelView: View {
     private var solidRule: some View {
         Rectangle().fill(Color.black).frame(height: 1)
     }
+
+    /// 顶栏下方的实心黑条，只作识别，不放文字。
+    private var headerBar: some View {
+        Rectangle().fill(Color.black).frame(height: 3)
+    }
 }
 
 // MARK: - 条码条（纯 SwiftUI 几何图形，无外部字体依赖）
@@ -852,5 +884,16 @@ private struct BarcodeStripView: View {
             }
         }
         .frame(height: height)
+    }
+}
+
+extension Color {
+    /// 0xRRGGBB
+    init(hex: UInt32, alpha: Double = 1.0) {
+        self.init(.sRGB,
+                  red: Double((hex >> 16) & 0xFF) / 255,
+                  green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255,
+                  opacity: alpha)
     }
 }
