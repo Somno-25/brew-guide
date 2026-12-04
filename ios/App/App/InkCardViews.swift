@@ -160,7 +160,7 @@ struct BigTypeCardView: View {
                     .padding(.bottom, isThermal ? 7 : 10)
             }
             InkFlowList(items: notes, separator: "/", weight: .semibold,
-                        sizes: isThermal ? [22, 20.5, 19] : [24, 22.5, 21], maxRows: 2,
+                        sizes: isThermal ? [22, 20.5, 19, 17.5] : [24, 22.5, 21, 19.5], maxRows: 1,
                         spacing: 5, lineSpacing: 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 6)
@@ -438,7 +438,7 @@ struct DateCardView: View {
                     .padding(.bottom, isThermal ? 7 : 10)
             }
             InkFlowList(items: notes, separator: "/", weight: .semibold,
-                        sizes: isThermal ? [20, 18.5, 17] : [22, 20.5, 19], maxRows: 2,
+                        sizes: isThermal ? [20, 18.5, 17, 15.5] : [22, 20.5, 19, 17.5], maxRows: 1,
                         spacing: 5, lineSpacing: 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 6)
@@ -531,8 +531,14 @@ struct BatchTagCardView: View {
         [spec.displayTitle, spec.roast].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
+    /// 副标题只放烘焙商：日期与净重放在底栏，避免同一张标签上重复出现。
     private var subLine: String {
-        [spec.defaultHeaderTitle, spec.dateText].filter { !$0.isEmpty }.joined(separator: " · ")
+        spec.defaultHeaderTitle
+    }
+
+    /// 底栏小字：日期，以及没有被小章占用的净重。
+    private var footerText: [String] {
+        [spec.dateText, spec.score > 0 ? spec.weightText : ""]
     }
 
     var body: some View {
@@ -590,11 +596,12 @@ struct BatchTagCardView: View {
                     .padding(.bottom, isThermal ? 7 : 10)
             }
             InkFlowList(items: notes, separator: "/", weight: .bold,
-                        sizes: isThermal ? [20, 18.5, 17] : [22, 20.5, 19], maxRows: 2,
+                        sizes: isThermal ? [20, 18.5, 17, 15.5] : [22, 20.5, 19, 17.5], maxRows: 1,
                         spacing: 5, lineSpacing: 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 6)
-            InkFooter(spec: spec, height: isThermal ? 18 : 22, bars: 40, text: [])
+            InkFooter(spec: spec, height: isThermal ? 18 : 22, bars: 28, text: footerText,
+                      textSize: isThermal ? 11 : 12)
         }
         .padding(isThermal ? 14 : 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -634,7 +641,7 @@ struct BatchTagCardView: View {
                         spacing: 4, lineSpacing: 3)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 4)
-            InkFooter(spec: spec, height: 9, bars: 56, text: [spec.dateText])
+            InkFooter(spec: spec, height: 9, bars: 44, text: footerText)
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
