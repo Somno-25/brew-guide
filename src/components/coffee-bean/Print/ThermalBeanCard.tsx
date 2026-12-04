@@ -163,6 +163,17 @@ export default function ThermalBeanCard({
 
   const [calibration, setCalibration] =
     useState<ThermalCalibration>(DEFAULT_CALIBRATION);
+  // 滑块拖动期间只更新界面与该引用，松手时再落盘，避免每帧写存储
+  const calibrationRef = useRef(DEFAULT_CALIBRATION);
+  const applyCalibration = useCallback(
+    (patch: Partial<ThermalCalibration>, persist: boolean) => {
+      const next = { ...calibrationRef.current, ...patch };
+      calibrationRef.current = next;
+      setCalibration(next);
+      if (persist) saveObjectState(CALIBRATION_MODULE, 'calibration', next);
+    },
+    []
+  );
   const [devices, setDevices] = useState<PrinterDevice[]>([]);
   const [session, setSession] = useState<PrinterSessionInfo>();
   const [busy, setBusy] = useState(false);
@@ -171,7 +182,9 @@ export default function ThermalBeanCard({
   useEffect(() => {
     active.current = true;
     if (native) {
-      setCalibration(loadCalibration());
+      const saved = loadCalibration();
+      calibrationRef.current = saved;
+      setCalibration(saved);
       // 恢复面板时若插件仍保持连接，直接回显状态
       void printer
         .getConnection()
@@ -205,17 +218,6 @@ export default function ThermalBeanCard({
     };
   }, [native, request]);
 
-  const updateCalibration = useCallback(
-    (patch: Partial<ThermalCalibration>) => {
-      setCalibration(previous => {
-        const next = { ...previous, ...patch };
-        saveObjectState(CALIBRATION_MODULE, 'calibration', next);
-        return next;
-      });
-    },
-    []
-  );
-
   const changeTemplate = useCallback((next: Template) => {
     setTemplate(next);
     // 模板与尺寸联动，对照原豆卡 CardPreviewView：热敏模板只给热敏纸型
@@ -236,9 +238,19 @@ export default function ThermalBeanCard({
         await action();
       } catch (error) {
         if (active.current) {
-          setSession(undefined);
-          setDevices([]);
           setMessage(error instanceof Error ? error.message : String(error));
+          // 原生侧出错后通常仍保持连接（对照原版：中断只发 stopPrint，不断连），
+          // 这里以插件实际状态为准，也不清空设备列表，方便直接换一台重试
+          void printer.getConnection().then(
+            info => {
+              if (active.current) {
+                setSession(info.connected ? info : undefined);
+              }
+            },
+            () => {
+              if (active.current) setSession(undefined);
+            }
+          );
         }
       } finally {
         pending.current = false;
@@ -389,7 +401,10 @@ export default function ThermalBeanCard({
                     step={1}
                     value={calibration.density}
                     onValueChange={value =>
-                      updateCalibration({ density: value })
+                      applyCalibration({ density: value }, false)
+                    }
+                    onValueCommit={value =>
+                      applyCalibration({ density: value }, true)
                     }
                     {...sliderBase}
                     aria-label="打印浓度"
@@ -405,7 +420,7 @@ export default function ThermalBeanCard({
                       )}
                       disabled={busy}
                       onClick={() =>
-                        updateCalibration({ paperType: option.value })
+                        applyCalibration({ paperType: option.value }, true)
                       }
                     >
                       {option.label}
@@ -418,7 +433,10 @@ export default function ThermalBeanCard({
                     checked={calibration.ignoreNoChip}
                     disabled={busy}
                     onChange={event =>
-                      updateCalibration({ ignoreNoChip: event.target.checked })
+                      applyCalibration(
+                        { ignoreNoChip: event.target.checked },
+                        true
+                      )
                     }
                   />
                   第三方纸模式（无芯片标签纸保持开启）
@@ -433,7 +451,10 @@ export default function ThermalBeanCard({
                       value={calibration.offsetXmm}
                       formatValue={signedMm}
                       onValueChange={value =>
-                        updateCalibration({ offsetXmm: value })
+                        applyCalibration({ offsetXmm: value }, false)
+                      }
+                      onValueCommit={value =>
+                        applyCalibration({ offsetXmm: value }, true)
                       }
                       {...sliderBase}
                       aria-label="左右微调"
@@ -448,7 +469,10 @@ export default function ThermalBeanCard({
                       value={calibration.offsetYmm}
                       formatValue={signedMm}
                       onValueChange={value =>
-                        updateCalibration({ offsetYmm: value })
+                        applyCalibration({ offsetYmm: value }, false)
+                      }
+                      onValueCommit={value =>
+                        applyCalibration({ offsetYmm: value }, true)
                       }
                       {...sliderBase}
                       aria-label="上下微调"

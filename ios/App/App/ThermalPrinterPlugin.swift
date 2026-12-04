@@ -189,9 +189,9 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var discovered: [DiscoveredDevice] = []
     private var activePeripheral: CBPeripheral?
+    private var activeDisplayName = ""
     private var writeChar: CBCharacteristic?
     private var primaryNotify: CBCharacteristic?
-    private var altNotify: CBCharacteristic?
     private var useWriteWithoutResponse = false
 
     // 接收缓冲与异步等待器（通知始终入缓冲，回包帧随时重组）
@@ -206,7 +206,9 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
 
     var isConnected: Bool { activePeripheral != nil && writeChar != nil }
 
-    var activeName: String { activePeripheral?.name ?? "硕方打印机" }
+    var activeName: String {
+        !activeDisplayName.isEmpty ? activeDisplayName : (activePeripheral?.name ?? "硕方打印机")
+    }
 
     func connectionPayload() -> [String: Any] {
         var payload: [String: Any] = ["connected": true, "name": activeName]
@@ -238,6 +240,8 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         }
     }
 
+    /// 首次使用时系统会弹出蓝牙授权框，用户阅读并点按期间状态保持 unknown，
+    /// 因此等待上界放宽到 60 秒；蓝牙关闭 / 未授权 / 不支持则立即报错。
     private func ensurePoweredOnCentral() async throws -> CBCentralManager {
         if central == nil {
             central = CBCentralManager(delegate: self, queue: .main)
@@ -245,14 +249,14 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         guard let manager = central else {
             throw PrinterError.bluetoothUnavailable("蓝牙初始化失败")
         }
-        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        let deadline = ProcessInfo.processInfo.systemUptime + 60
         while manager.state != .poweredOn {
             switch manager.state {
             case .poweredOff, .unauthorized, .unsupported:
                 throw PrinterError.bluetoothUnavailable(bluetoothStateHint(manager.state))
             default:
                 guard ProcessInfo.processInfo.systemUptime < deadline else {
-                    throw PrinterError.timeout("等待蓝牙初始化超时")
+                    throw PrinterError.timeout("等待蓝牙开启或授权超时")
                 }
                 try await Task.sleep(nanoseconds: 100_000_000)
             }
@@ -277,7 +281,7 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         while true {
             let elapsed = ProcessInfo.processInfo.systemUptime - start
             if elapsed >= totalWindow { break }
-            if elapsed >= minimumLikelyWait && discovered.contains(where: \.likelyPrinter) { break }
+            if elapsed >= minimumLikelyWait && discovered.contains(where: { $0.likelyPrinter }) { break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
         return discovered
@@ -300,19 +304,41 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         operationInFlight = true
         defer { operationInFlight = false }
 
-        stopScanIfNeeded(manager)
-        rxBuffer.removeAll()
-        writeChar = nil
-        primaryNotify = nil
-        altNotify = nil
+        // 已连着别的设备时先释放，避免占用两条链路
+        if let previous = activePeripheral, previous !== device {
+            manager.cancelPeripheralConnection(previous)
+        }
+        cleanupConnection()
+        if manager.isScanning { manager.stopScan() }
         activePeripheral = device
+        activeDisplayName = discovered.first { $0.peripheral.identifier == id }?.name ?? ""
         device.delegate = self
 
-        try await raceTimeout(20, PrinterError.timeout("连接打印机超时")) {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                self.connectContinuation = cont
-                manager.connect(device, options: nil)
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask { @MainActor in
+                    try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                        self.connectContinuation = cont
+                        manager.connect(device, options: nil)
+                    }
+                }
+                group.addTask {
+                    try await Task.sleep(nanoseconds: 20_000_000_000)
+                    throw PrinterError.timeout("连接打印机超时")
+                }
+                do {
+                    let _: Void = try await group.next()!
+                    group.cancelAll()
+                } catch {
+                    group.cancelAll()
+                    // 输给超时时先释放挂起的连接等待器，否则任务组会一直空等
+                    finishConnect(error: error)
+                    throw error
+                }
             }
+        } catch {
+            disconnect()
+            throw error
         }
 
         // 握手：查询状态最多重试 4 次等待链路稳定，失败说明选错了设备
@@ -326,6 +352,7 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
                 }
             } catch {
                 if attempt == 4 {
+                    disconnect()
                     throw PrinterError.deviceError("连接后未收到打印机回包，请确认选择的是硕方打印机")
                 }
                 try? await Task.sleep(nanoseconds: 250_000_000)
@@ -343,6 +370,9 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
             central.cancelPeripheralConnection(peripheral)
         }
         cleanupConnection()
+        activeDisplayName = ""
+        lastStatus = nil
+        lastMedia = nil
     }
 
     // MARK: - 打印作业（对照原版 printSticker 的时序与重试）
@@ -366,19 +396,23 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         do {
             // 1. CHECK_DEVICE + 等待就绪
             _ = try await sendCommand(.checkDevice, timeout: 4)
-            var status = try await pollStatus(attempts: 40, intervalMs: 100, ignoreNoChip: ignoreNoChip) {
+            let ready = try await pollStatus(attempts: 40, intervalMs: 100, ignoreNoChip: ignoreNoChip) {
                 !$0.busy && !$0.printing
             }
-            lastStatus = status
+            lastStatus = ready
 
             // 2. START_PRINT + 等待进入打印态
             _ = try await sendCommand(.startPrint, timeout: 4)
-            status = try await pollStatus(attempts: 50, intervalMs: 100, ignoreNoChip: ignoreNoChip) { $0.printing }
-            lastStatus = status
+            let started = try await pollStatus(attempts: 50, intervalMs: 100, ignoreNoChip: ignoreNoChip) {
+                $0.printing
+            }
+            lastStatus = started
 
             // 3. 逐块发送 LZMA 数据
             for chunk in job.chunks {
-                _ = try await pollStatus(attempts: 250, intervalMs: 20, ignoreNoChip: ignoreNoChip) { !$0.bufferFull }
+                _ = try await pollStatus(attempts: 250, intervalMs: 20, ignoreNoChip: ignoreNoChip) {
+                    !$0.bufferFull
+                }
                 let frames = SupvanProtocol.dataFrames(for: chunk)
                 _ = try await sendCommand(.nextFrmBulk,
                                           a: UInt16(SupvanProtocol.dataFrameSize),
@@ -399,12 +433,12 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
             for _ in 0..<240 {
                 try await Task.sleep(nanoseconds: 100_000_000)
                 let reply = try await sendCommand(.inquirySta, timeout: 3)
-                if let s = SupvanProtocol.Status.parse(reply) {
-                    lastStatus = s
-                    if let err = s.blockingError(ignoreNoChip: ignoreNoChip) {
-                        throw PrinterError.deviceError(err)
+                if let current = SupvanProtocol.Status.parse(reply) {
+                    lastStatus = current
+                    if let message = current.blockingError(ignoreNoChip: ignoreNoChip) {
+                        throw PrinterError.deviceError(message)
                     }
-                    if !s.printing && !s.busy { return }
+                    if !current.printing && !current.busy { return }
                 }
             }
         } catch {
@@ -424,8 +458,8 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
             let reply = try await sendCommand(.inquirySta, timeout: 3)
             if let status = SupvanProtocol.Status.parse(reply) {
                 lastStatus = status
-                if let err = status.blockingError(ignoreNoChip: ignoreNoChip) {
-                    throw PrinterError.deviceError(err)
+                if let message = status.blockingError(ignoreNoChip: ignoreNoChip) {
+                    throw PrinterError.deviceError(message)
                 }
                 if condition(status) { return status }
             }
@@ -434,24 +468,8 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         throw PrinterError.timeout("等待打印机就绪超时")
     }
 
-    /// 超时竞速：body 先完成则返回其结果，否则抛出 timeoutError。
-    private func raceTimeout<T>(_ seconds: TimeInterval,
-                                _ timeoutError: Error,
-                                _ body: @escaping @MainActor () async throws -> T) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask { @MainActor in try await body() }
-            group.addTask { @MainActor in
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                throw timeoutError
-            }
-            guard let first = try await group.next() else {
-                throw PrinterError.timeout("蓝牙操作超时")
-            }
-            group.cancelAll()
-            return first
-        }
-    }
-
+    /// 写出指令帧并等待同号回包。结构对照原版 sendCommand：超时竞速输掉时，
+    /// 必须在任务组闭包内部释放挂起的回包等待器，任务组才能结束。
     private func sendCommand(_ cmd: SupvanProtocol.Opcode,
                              a: UInt16 = 0,
                              b: UInt16 = 0,
@@ -459,12 +477,10 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         guard activePeripheral != nil, writeChar != nil else { throw PrinterError.notConnected }
         let frame = SupvanProtocol.commandFrame(cmd, a: a, b: b)
         rxBuffer.removeAll()
-        do {
-            return try await raceTimeout(
-                timeout,
-                PrinterError.timeout("指令 0x\(String(format: "%02X", cmd.rawValue)) 超时无响应")
-            ) {
-                try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+
+        return try await withThrowingTaskGroup(of: Data.self) { group in
+            group.addTask { @MainActor in
+                let reply = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
                     self.cmdWaiter = (cmd.rawValue, cont)
                     Task { @MainActor in
                         do {
@@ -477,14 +493,25 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
                         }
                     }
                 }
+                return reply
             }
-        } catch {
-            // 超时竞速输掉时释放仍挂起的等待器，避免悬挂
-            if let waiter = cmdWaiter, waiter.cmd == cmd.rawValue {
-                cmdWaiter = nil
-                waiter.cont.resume(throwing: error)
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                throw PrinterError.timeout("指令 0x\(String(format: "%02X", cmd.rawValue)) 超时无响应")
             }
-            throw error
+
+            do {
+                let first = try await group.next()!
+                group.cancelAll()
+                return first
+            } catch {
+                group.cancelAll()
+                if let waiter = cmdWaiter, waiter.cmd == cmd.rawValue {
+                    cmdWaiter = nil
+                    waiter.cont.resume(throwing: error)
+                }
+                throw error
+            }
         }
     }
 
@@ -510,15 +537,10 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         }
     }
 
-    private func stopScanIfNeeded(_ manager: CBCentralManager) {
-        if manager.isScanning { manager.stopScan() }
-    }
-
     private func cleanupConnection() {
         activePeripheral = nil
         writeChar = nil
         primaryNotify = nil
-        altNotify = nil
         rxBuffer.removeAll()
         if let cont = connectContinuation {
             connectContinuation = nil
@@ -540,16 +562,16 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         if let error { cont.resume(throwing: error) } else { cont.resume() }
     }
 
-    // MARK: - 接收帧重组
+    // MARK: - 接收帧重组（对照原版 ingestNotification）
 
     private func ingestNotification(_ chunk: Data) {
         rxBuffer.append(contentsOf: [UInt8](chunk))
         while rxBuffer.count >= 4 {
-            guard let magicIdx = findMagic(in: rxBuffer) else {
+            guard let magicIndex = findMagic(in: rxBuffer) else {
                 rxBuffer.removeAll()
                 return
             }
-            if magicIdx > 0 { rxBuffer.removeFirst(magicIdx) }
+            if magicIndex > 0 { rxBuffer.removeFirst(magicIndex) }
             guard rxBuffer.count >= 4 else { return }
 
             let payloadLen = Int(rxBuffer[2]) | (Int(rxBuffer[3]) << 8)
@@ -578,21 +600,22 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         return nil
     }
 
-    // MARK: - CoreBluetooth 回调
+    // MARK: - CoreBluetooth 回调（在主队列回调，状态统一切回主 actor 处理）
 
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        // 电源状态由 ensurePoweredOnCentral 主动轮询处理
+        // 电源与授权状态由 ensurePoweredOnCentral 主动轮询处理
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                                     advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let localName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? ""
-        guard !localName.isEmpty else { return }
-        guard advertisementData[CBAdvertisementDataIsConnectable] as? Bool != false else { return }
+        let connectable = advertisementData[CBAdvertisementDataIsConnectable] as? Bool != false
+        guard !localName.isEmpty, connectable else { return }
+        let rssiValue = RSSI.intValue
         Task { @MainActor in
             peripherals[peripheral.identifier] = peripheral
             let item = DiscoveredDevice(peripheral: peripheral, name: localName,
-                                        rssi: RSSI.intValue, likelyPrinter: looksLikeSupvanName(localName))
+                                        rssi: rssiValue, likelyPrinter: looksLikeSupvanName(localName))
             if let index = discovered.firstIndex(where: { $0.peripheral.identifier == peripheral.identifier }) {
                 discovered[index] = item
             } else {
@@ -612,7 +635,6 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         Task { @MainActor in
             guard peripheral === activePeripheral else { return }
             finishConnect(error: error ?? PrinterError.deviceError("蓝牙连接失败"))
-            cleanupConnection()
         }
     }
 
@@ -647,12 +669,17 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
                 finishConnect(error: error)
                 return
             }
-            guard let spec = Self.knownServices.first(where: { $0.service == service.uuid }) else { return }
-            let chars = service.characteristics ?? []
-            guard let write = chars.first(where: {
-                $0.uuid == spec.write && ($0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse))
-            }), let notify = chars.first(where: {
-                $0.uuid == spec.notify && ($0.properties.contains(.notify) || $0.properties.contains(.indicate))
+            guard let spec = Self.knownServices.first(where: { $0.service == service.uuid }) else {
+                finishConnect(error: PrinterError.serviceNotFound)
+                return
+            }
+            let characteristics = service.characteristics ?? []
+            guard let write = characteristics.first(where: {
+                $0.uuid == spec.write
+                    && ($0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse))
+            }), let notify = characteristics.first(where: {
+                $0.uuid == spec.notify
+                    && ($0.properties.contains(.notify) || $0.properties.contains(.indicate))
             }) else {
                 finishConnect(error: PrinterError.serviceNotFound)
                 return
@@ -660,10 +687,12 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
             writeChar = write
             primaryNotify = notify
             useWriteWithoutResponse = !write.properties.contains(.write) && write.properties.contains(.writeWithoutResponse)
-            altNotify = spec.notifyAlt.flatMap { altUUID in chars.first(where: { $0.uuid == altUUID }) }
             peripheral.setNotifyValue(true, for: notify)
-            if let alt = altNotify { peripheral.setNotifyValue(true, for: alt) }
-            // 连接在主回包特征订阅确认后完成（见 didUpdateNotificationStateFor）
+            if let altUUID = spec.notifyAlt,
+               let alt = characteristics.first(where: { $0.uuid == altUUID }) {
+                peripheral.setNotifyValue(true, for: alt)
+            }
+            // 连接在主回包特征订阅确认后完成，见 didUpdateNotificationStateFor
         }
     }
 
@@ -679,7 +708,6 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard error == nil || characteristic === writeChar else { return }
         Task { @MainActor in
             guard peripheral === activePeripheral, characteristic === writeChar else { return }
             if let cont = writeContinuation {
