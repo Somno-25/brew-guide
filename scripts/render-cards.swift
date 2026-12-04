@@ -7,12 +7,16 @@ import UniformTypeIdentifiers
 
 /// Renders reference bean cards to PNG on a macOS host so template changes can be
 /// reviewed without a device. See the iOS release workflow.
+///
+/// Draws through an offscreen hosting view rather than `ImageRenderer`: build VMs
+/// have no Metal device, and `ImageRenderer` aborts when it cannot create one.
 @main
 struct RenderCards {
     @MainActor
     static func main() {
-        // SwiftUI rasterization needs an application context even in a command-line tool.
+        // SwiftUI drawing needs an application context even in a command-line tool.
         _ = NSApplication.shared
+        let scale: CGFloat = 4
         let output = URL(fileURLWithPath: CommandLine.arguments.count > 1
             ? CommandLine.arguments[1] : "cards", isDirectory: true)
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -38,11 +42,24 @@ struct RenderCards {
             var spec = CardSpec(fields: roasted,
                                 style: CardStyle(template: card.template, size: card.size))
             spec.style.inkOnPaper = card.inkOnPaper
-            let renderer = ImageRenderer(content: CardCanvasView(spec: spec))
-            renderer.scale = 4
-            guard let image = renderer.cgImage else {
+            let canvas = card.size.canvasSize
+
+            let hosting = NSHostingView(rootView: CardCanvasView(spec: spec))
+            hosting.frame = CGRect(origin: .zero, size: canvas)
+            let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless],
+                                  backing: .buffered, defer: false)
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+
+            guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                fatalError("no bitmap: \(card.name)")
+            }
+            bitmap.size = CGSize(width: canvas.width * scale, height: canvas.height * scale)
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            guard let image = bitmap.cgImage else {
                 fatalError("render failed: \(card.name)")
             }
+
             let url = output.appendingPathComponent("\(card.name).png")
             guard let destination = CGImageDestinationCreateWithURL(
                 url as CFURL, UTType.png.identifier as CFString, 1, nil) else {

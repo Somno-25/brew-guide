@@ -2,42 +2,61 @@
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import Image from 'next/image';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  LoaderCircle,
+  Printer,
+  X,
+} from 'lucide-react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import ResponsiveModal from '@/components/common/ui/ResponsiveModal';
 import ElasticSlider from '@/components/common/ui/ElasticSlider';
-import { X } from 'lucide-react';
+import SettingRow from '@/components/settings/atomic/SettingRow';
+import SettingSelect from '@/components/settings/atomic/SettingSelect';
+import SettingToggle from '@/components/settings/atomic/SettingToggle';
+import { DRAWER_TRANSITION } from '@/components/common/ui/ActionDrawer';
+import { showToast } from '@/components/common/feedback/LightToast';
 import { getObjectState, saveObjectState } from '@/lib/core/statePersistence';
 import { modalHistory } from '@/lib/hooks/useModalHistory';
 import type { CoffeeBean } from '@/types/app';
-import { beanCardFields } from './thermalCardFields';
+import { beanCardFields, type BeanCardFields } from './thermalCardFields';
 
-const templates = ['纸感豆卡', '深色档案', '热敏豆签'] as const;
-const electronicSizes = ['3:4', '1:1', '9:16'] as const;
-const thermalSizes = ['40×30mm', '40×60mm', '50×70mm'] as const;
-const paperTypes = [
-  { value: 1, label: '间隙纸' },
-  { value: 0, label: '连续纸' },
-  { value: 2, label: '黑标纸' },
+const templates = [
+  { value: '纸感豆卡', label: '纸感' },
+  { value: '深色档案', label: '档案' },
+  { value: '热敏豆签', label: '热敏' },
 ] as const;
-const sizes = {
-  '3:4': [360, 480],
-  '1:1': [380, 380],
-  '9:16': [360, 640],
-  '40×30mm': [280, 210],
-  '40×60mm': [240, 360],
-  '50×70mm': [260, 364],
-} as const;
-type Template = (typeof templates)[number];
-type Size = keyof typeof sizes;
+type Template = (typeof templates)[number]['value'];
 
-const templateShortTitles: Record<Template, string> = {
-  纸感豆卡: '纸感',
-  深色档案: '档案',
-  热敏豆签: '热敏',
-};
+/** 前三项是热敏纸尺寸，卡面与纸张一一对应；后三项是电子卡比例，仅用于预览。 */
+const sizes = [
+  { value: '40×30mm', width: 280, height: 210, label: '40×30 mm' },
+  { value: '40×60mm', width: 240, height: 360, label: '40×60 mm' },
+  { value: '50×70mm', width: 260, height: 364, label: '50×70 mm' },
+  { value: '3:4', width: 360, height: 480, label: '3:4' },
+  { value: '1:1', width: 380, height: 380, label: '1:1' },
+  { value: '9:16', width: 360, height: 640, label: '9:16' },
+] as const;
+type Size = (typeof sizes)[number]['value'];
+const isThermalSize = (size: Size) => size.endsWith('mm');
 
-const isThermalSize = (size: Size) =>
-  (thermalSizes as readonly string[]).includes(size);
+const paperTypes = [
+  { value: '1', label: '间隙纸' },
+  { value: '0', label: '连续纸' },
+  { value: '2', label: '黑标纸' },
+] as const;
+const paperTypeLabel = (paperType: number) =>
+  paperTypes.find(option => Number(option.value) === paperType)?.label ??
+  '间隙纸';
 
 /** 打印校准持久化（对照原豆卡 ThermalPrintSettings：默认值即真机校准结果）。 */
 interface ThermalCalibration {
@@ -59,10 +78,7 @@ const loadCalibration = (): ThermalCalibration => ({
   ...DEFAULT_CALIBRATION,
   ...getObjectState(CALIBRATION_MODULE, 'calibration', DEFAULT_CALIBRATION),
 });
-
-function cardFields(bean: CoffeeBean) {
-  return beanCardFields(bean);
-}
+const signedMm = (value: number) => (value > 0 ? '+' : '') + value.toFixed(1);
 
 interface PrinterDevice {
   id: string;
@@ -85,7 +101,7 @@ interface PrinterSessionInfo {
 }
 
 interface CardRequest {
-  fields: ReturnType<typeof cardFields>;
+  fields: BeanCardFields;
   template: Template;
   size: Size;
 }
@@ -100,29 +116,26 @@ interface PrintOptions {
   offsetYmm: number;
 }
 
-const printer = registerPlugin<{
+interface ThermalPrinterClient {
   renderCard(request: CardRequest): Promise<{ image: string }>;
   scan(): Promise<{ devices: PrinterDevice[] }>;
   connect(options: { id: string }): Promise<PrinterSessionInfo>;
   getConnection(): Promise<PrinterSessionInfo>;
   printLabel(request: CardRequest & PrintOptions): Promise<void>;
   disconnect(): Promise<void>;
-}>('ThermalPrinter');
+}
 
-const buttonClass =
-  'rounded-lg border border-neutral-300 px-4 py-2 text-sm disabled:opacity-50 dark:border-neutral-700';
+const capacitorThermalPrinter =
+  registerPlugin<ThermalPrinterClient>('ThermalPrinter');
 
-const chipClass = (on: boolean) =>
-  `rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-    on
-      ? 'bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900'
-      : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700'
-  }`;
+const getErrorMessage = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
+const signalLabel = (rssi: number) =>
+  rssi >= -60 ? '信号强' : rssi >= -80 ? '信号中' : '信号弱';
 
 const SLIDER_HEIGHT = 32;
 const SLIDER_RADIUS = 4;
-const signedMm = (value: number) =>
-  (value > 0 ? '+' : '') + value.toFixed(1) + 'mm';
 const sliderBase = {
   height: SLIDER_HEIGHT,
   radius: SLIDER_RADIUS,
@@ -135,23 +148,64 @@ const sliderBase = {
     'group-data-[active=true]/elastic-slider:bg-neutral-400/15 dark:group-data-[active=true]/elastic-slider:bg-neutral-500/25',
 };
 
+// 与「打印标签」面板、设置页共用的样式
+const chipClass = (selected: boolean) =>
+  `rounded-[3px] bg-neutral-100 px-3 py-2 text-xs font-medium text-neutral-700 transition-all hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700 ${
+    selected ? 'opacity-100' : 'opacity-50 hover:opacity-70'
+  }`;
+const primaryButtonClass =
+  'flex w-full items-center justify-center gap-2 rounded-full bg-neutral-900 px-4 py-3 text-sm font-medium text-white transition-transform active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100 dark:bg-white dark:text-neutral-900';
+const secondaryButtonClass =
+  'flex w-full items-center justify-center gap-2 rounded-full bg-neutral-100 px-4 py-3 text-sm font-medium text-neutral-700 transition-transform active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100 dark:bg-neutral-800 dark:text-neutral-300';
+const iconButtonClass =
+  'flex h-8 w-8 items-center justify-center rounded-full bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700';
+const hintTextClass = 'text-xs text-neutral-500 dark:text-neutral-400';
+const errorTextClass = 'text-xs text-red-600 dark:text-red-400';
+const spinnerClass = 'animate-spin motion-reduce:animate-none';
+
+type ScanState = 'idle' | 'scanning' | 'done' | 'error';
+
+const Section: React.FC<{
+  title: string;
+  footer?: string;
+  children: React.ReactNode;
+}> = ({ title, footer, children }) => (
+  <div className="space-y-3">
+    <h3 className="pl-3.5 text-sm font-semibold tracking-wider text-neutral-500 dark:text-neutral-400">
+      {title}
+    </h3>
+    <div className="setting-surface overflow-hidden bg-neutral-100 dark:bg-neutral-800/40">
+      {children}
+    </div>
+    {footer && <p className={`px-3.5 ${hintTextClass}`}>{footer}</p>}
+  </div>
+);
+
+interface ThermalBeanCardProps {
+  bean: CoffeeBean;
+  onClose: () => void;
+  /** 传入即视为蓝牙打印可用；默认使用打包 iOS 应用里的原生插件。 */
+  client?: ThermalPrinterClient;
+}
+
 export default function ThermalBeanCard({
   bean,
   onClose,
-}: {
-  bean: CoffeeBean;
-  onClose: () => void;
-}) {
+  client,
+}: ThermalBeanCardProps) {
   const active = useRef(true);
   const pending = useRef(false);
-  const native =
-    Capacitor.getPlatform() === 'ios' &&
-    Capacitor.isPluginAvailable('ThermalPrinter');
+  const printer = client ?? capacitorThermalPrinter;
+  const available =
+    client !== undefined ||
+    (Capacitor.getPlatform() === 'ios' &&
+      Capacitor.isPluginAvailable('ThermalPrinter'));
 
+  const [page, setPage] = useState<'print' | 'connect'>('print');
   const [template, setTemplate] = useState<Template>('热敏豆签');
   const [size, setSize] = useState<Size>('40×30mm');
   const request = useMemo(
-    () => ({ fields: cardFields(bean), template, size }),
+    () => ({ fields: beanCardFields(bean), template, size }),
     [bean, template, size]
   );
   const [preview, setPreview] = useState<{
@@ -160,6 +214,7 @@ export default function ThermalBeanCard({
     error?: string;
   }>();
   const currentPreview = preview?.request === request ? preview : undefined;
+  const canvas = sizes.find(option => option.value === size) ?? sizes[0];
 
   const [calibration, setCalibration] =
     useState<ThermalCalibration>(DEFAULT_CALIBRATION);
@@ -174,32 +229,37 @@ export default function ThermalBeanCard({
     },
     []
   );
-  const [devices, setDevices] = useState<PrinterDevice[]>([]);
+  const [calibrationOpen, setCalibrationOpen] = useState(false);
+
   const [session, setSession] = useState<PrinterSessionInfo>();
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const [devices, setDevices] = useState<PrinterDevice[]>([]);
+  const [scanState, setScanState] = useState<ScanState>('idle');
+  const [scanError, setScanError] = useState('');
+  const [showOtherDevices, setShowOtherDevices] = useState(false);
+  const [connectingId, setConnectingId] = useState<string>();
+  const [printing, setPrinting] = useState(false);
+  const [printError, setPrintError] = useState('');
 
   useEffect(() => {
     active.current = true;
-    if (native) {
-      const saved = loadCalibration();
-      calibrationRef.current = saved;
-      setCalibration(saved);
-      // 恢复面板时若插件仍保持连接，直接回显状态
-      void printer
-        .getConnection()
-        .then(info => {
-          if (active.current && info.connected) setSession(info);
-        })
-        .catch(() => {});
-    }
+    if (!available) return;
+    const saved = loadCalibration();
+    calibrationRef.current = saved;
+    setCalibration(saved);
+    // 连接由原生侧保持，重新打开面板时回显状态
+    void printer
+      .getConnection()
+      .then(info => {
+        if (active.current && info.connected) setSession(info);
+      })
+      .catch(() => {});
     return () => {
       active.current = false;
     };
-  }, [native]);
+  }, [available, printer]);
 
   useEffect(() => {
-    if (!native) return;
+    if (!available) return;
     let current = true;
     void printer.renderCard(request).then(
       ({ image }) => {
@@ -209,92 +269,186 @@ export default function ThermalBeanCard({
         if (current)
           setPreview({
             request,
-            error: error instanceof Error ? error.message : String(error),
+            error: getErrorMessage(error),
           });
       }
     );
     return () => {
       current = false;
     };
-  }, [native, request]);
+  }, [available, printer, request]);
 
   const changeTemplate = useCallback((next: Template) => {
     setTemplate(next);
-    // 模板与尺寸联动，对照原豆卡 CardPreviewView：热敏模板只给热敏纸型
+    // 模板与尺寸联动，对照原豆卡 CardPreviewView：切换模板时换到对应的默认尺寸
     setSize(previous => {
-      if (next === '热敏豆签' && !isThermalSize(previous)) return '40×30mm';
-      if (next !== '热敏豆签' && isThermalSize(previous)) return '3:4';
+      const thermal = isThermalSize(previous);
+      if (next === '热敏豆签' && !thermal) return '40×30mm';
+      if (next !== '热敏豆签' && thermal) return '3:4';
       return previous;
     });
   }, []);
 
-  const run = useCallback(
-    async (status: string, action: () => Promise<void>) => {
+  const scan = useCallback(async () => {
+    if (pending.current) return;
+    pending.current = true;
+    setScanState('scanning');
+    setScanError('');
+    try {
+      const { devices: found } = await printer.scan();
+      if (!active.current) return;
+      setDevices(found);
+      setScanState('done');
+    } catch (error) {
+      if (!active.current) return;
+      setScanError(getErrorMessage(error));
+      setScanState('error');
+    } finally {
+      pending.current = false;
+    }
+  }, [printer]);
+
+  // 进入连接页时自动搜索一次；已有结果时保留，可手动重新搜索
+  useEffect(() => {
+    if (page === 'connect' && scanState === 'idle') void scan();
+  }, [page, scan, scanState]);
+
+  const connect = useCallback(
+    async (device: PrinterDevice) => {
       if (pending.current) return;
       pending.current = true;
-      setBusy(true);
-      setMessage(status);
+      setConnectingId(device.id);
+      setScanError('');
       try {
-        await action();
-      } catch (error) {
-        if (active.current) {
-          setMessage(error instanceof Error ? error.message : String(error));
-          // 原生侧出错后通常仍保持连接（对照原版：中断只发 stopPrint，不断连），
-          // 这里以插件实际状态为准，也不清空设备列表，方便直接换一台重试
-          void printer.getConnection().then(
-            info => {
-              if (active.current) {
-                setSession(info.connected ? info : undefined);
-              }
-            },
-            () => {
-              if (active.current) setSession(undefined);
-            }
-          );
-        }
-      } finally {
-        pending.current = false;
-        if (active.current) setBusy(false);
-      }
-    },
-    []
-  );
-
-  const handleScan = useCallback(
-    () =>
-      run('正在搜索附近蓝牙设备…', async () => {
-        setDevices([]);
-        const { devices: found } = await printer.scan();
-        if (!active.current) return;
-        setDevices(found);
-        const likely = found.filter(device => device.likelyPrinter).length;
-        setMessage(
-          found.length
-            ? '扫到 ' +
-                found.length +
-                ' 台设备，其中 ' +
-                likely +
-                ' 台疑似硕方，已排在前面。'
-            : '8 秒内没有收到附近蓝牙广播。请让打印机保持开机并靠近 iPhone 后重试。'
-        );
-      }),
-    [run]
-  );
-
-  const handleConnect = useCallback(
-    (device: PrinterDevice) =>
-      run('正在连接并核验硕方打印服务…', async () => {
         const info = await printer.connect({ id: device.id });
         if (!active.current) return;
         setSession(info);
-        setMessage('');
-      }),
-    [run]
+        showToast({
+          type: 'success',
+          title: `已连接 ${info.name || device.name}`,
+          duration: 1800,
+        });
+        setPage('print');
+      } catch (error) {
+        if (active.current) setScanError(getErrorMessage(error));
+      } finally {
+        pending.current = false;
+        if (active.current) setConnectingId(undefined);
+      }
+    },
+    [printer]
   );
 
-  const paper: Size = isThermalSize(size) ? size : '40×30mm';
+  const disconnect = useCallback(async () => {
+    await printer.disconnect();
+    if (active.current) setSession(undefined);
+  }, [printer]);
 
-  if (!native) {
+  const print = useCallback(async () => {
+    if (pending.current) return;
+    if (!session?.connected) {
+      setPage('connect');
+      return;
+    }
+    pending.current = true;
+    setPrinting(true);
+    setPrintError('');
+    try {
+      await printer.printLabel({
+        ...request,
+        paper: size,
+        density: calibrationRef.current.density,
+        paperType: calibrationRef.current.paperType,
+        ignoreNoChip: calibrationRef.current.ignoreNoChip,
+        mirror: true,
+        offsetXmm: calibrationRef.current.offsetXmm,
+        offsetYmm: calibrationRef.current.offsetYmm,
+      });
+      if (active.current)
+        showToast({ type: 'success', title: '已发送到打印机', duration: 1800 });
+    } catch (error) {
+      if (!active.current) return;
+      setPrintError(getErrorMessage(error));
+      // 原生侧出错后通常仍保持连接（对照原版：中断只发 stopPrint，不断连）
+      void printer.getConnection().then(
+        info => {
+          if (active.current) {
+            setSession(info.connected ? info : undefined);
+          }
+        },
+        () => {
+          if (active.current) setSession(undefined);
+        }
+      );
+    } finally {
+      pending.current = false;
+      if (active.current) setPrinting(false);
+    }
+  }, [printer, request, session?.connected, size]);
+
+  const connected = session?.connected ? session : undefined;
+  const printerSummary = connected
+    ? [
+        typeof connected.batteryBars === 'number'
+          ? `电量 ${connected.batteryBars}/4`
+          : '',
+        connected.media
+          ? `${connected.media.widthMm}×${connected.media.lengthMm} mm`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+
+  const likelyPrinters = devices.filter(device => device.likelyPrinter);
+  const otherDevices = devices.filter(device => !device.likelyPrinter);
+  const busy = printing || connectingId !== undefined;
+
+  const scanStatus =
+    scanState === 'scanning' || scanState === 'idle'
+      ? {
+          title: '正在搜索附近的打印机',
+          hint: '首次使用需要允许使用蓝牙。请让打印机保持开机，并退出硕方官方 App。',
+          icon: <LoaderCircle className={`size-7 ${spinnerClass}`} />,
+        }
+      : {
+          title:
+            scanState === 'error'
+              ? '搜索失败'
+              : devices.length
+                ? `找到 ${devices.length} 台附近设备`
+                : '没有找到附近的蓝牙设备',
+          hint:
+            scanState === 'error'
+              ? '请确认手机蓝牙已开启，然后重新搜索'
+              : devices.length
+                ? '点击打印机进行连接'
+                : '请确认打印机已开机并靠近手机，然后重新搜索',
+          icon: <Printer className="size-7" strokeWidth={1.25} />,
+        };
+
+  const headerButton =
+    page === 'print' ? (
+      <button
+        type="button"
+        onClick={() => modalHistory.back()}
+        aria-label="关闭"
+        className={iconButtonClass}
+      >
+        <X className="h-4 w-4" />
+      </button>
+    ) : (
+      <button
+        type="button"
+        onClick={() => setPage('print')}
+        aria-label="返回"
+        className={iconButtonClass}
+      >
+        <ChevronLeft className="h-4 w-4" />
+      </button>
+    );
+
+  if (!available) {
     return (
       <ResponsiveModal isOpen onClose={onClose}>
         <p role="status" className="p-6 text-sm text-neutral-500">
@@ -319,271 +473,341 @@ export default function ThermalBeanCard({
               isMediumScreen ? 'rounded-t-3xl pt-3' : ''
             }`}
           >
-            <button
-              type="button"
-              onClick={() => modalHistory.back()}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            {headerButton}
             <h2 className="pointer-events-none absolute left-1/2 -translate-x-1/2 text-sm text-neutral-600 dark:text-neutral-400">
-              热敏豆卡
+              {page === 'print' ? '热敏豆卡' : '连接打印机'}
             </h2>
-            <span className="text-xs text-neutral-400">203 DPI · 硕方</span>
+            <span className="w-8" aria-hidden />
           </div>
 
-          <div className="flex-1 overflow-y-auto pb-4">
-            <div className="space-y-5 p-4">
-              {/* 模板与尺寸 */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap gap-2">
-                  {templates.map(option => (
-                    <button
-                      key={option}
-                      type="button"
-                      className={chipClass(template === option)}
-                      disabled={busy}
-                      onClick={() => changeTemplate(option)}
-                    >
-                      {templateShortTitles[option]}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {(template === '热敏豆签'
-                    ? thermalSizes
-                    : electronicSizes
-                  ).map(option => (
-                    <button
-                      key={option}
-                      type="button"
-                      className={chipClass(size === option)}
-                      disabled={busy}
-                      onClick={() => setSize(option)}
-                    >
-                      {option}
-                    </button>
-                  ))}
-                </div>
-              </div>
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            <AnimatePresence initial={false} mode="wait">
+              <motion.div
+                key={page}
+                initial={{ opacity: 0, x: page === 'connect' ? 18 : -18 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: page === 'connect' ? -12 : 12 }}
+                transition={DRAWER_TRANSITION}
+                className="h-full overflow-y-auto"
+              >
+                {page === 'print' ? (
+                  <div className="space-y-5 p-4">
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap gap-2">
+                        {templates.map(option => (
+                          <button
+                            key={option.value}
+                            type="button"
+                            className={chipClass(template === option.value)}
+                            disabled={printing}
+                            onClick={() => changeTemplate(option.value)}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {sizes.map(option => (
+                          <button
+                            key={option.value}
+                            type="button"
+                            className={chipClass(size === option.value)}
+                            disabled={printing}
+                            onClick={() => setSize(option.value)}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-              {/* 预览：与打印共用同一份卡面 */}
-              {currentPreview?.image ? (
-                <Image
-                  unoptimized
-                  src={'data:image/png;base64,' + currentPreview.image}
-                  alt={bean.name + ' · ' + template}
-                  width={sizes[size][0]}
-                  height={sizes[size][1]}
-                  className="mx-auto h-auto max-h-[42vh] w-auto max-w-full rounded-lg border border-neutral-300 object-contain"
-                />
-              ) : (
-                <p role="status" className="text-sm">
-                  {currentPreview?.error ?? '正在绘制豆卡…'}
-                </p>
-              )}
-              {template !== '热敏豆签' && (
-                <p className="text-xs text-neutral-500">
-                  电子卡模板打印时将按比例适配到 {paper} 标签。
-                </p>
-              )}
-
-              {/* 打印校准（默认值即原豆卡真机校准结果，修改后自动保存） */}
-              <div className="space-y-3 border-t border-neutral-200/60 pt-4 dark:border-neutral-800">
-                <div className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
-                  打印校准
-                </div>
-                <div data-vaul-no-drag>
-                  <ElasticSlider
-                    label="浓度"
-                    min={1}
-                    max={15}
-                    step={1}
-                    value={calibration.density}
-                    onValueChange={value =>
-                      applyCalibration({ density: value }, false)
-                    }
-                    onValueCommit={value =>
-                      applyCalibration({ density: value }, true)
-                    }
-                    {...sliderBase}
-                    aria-label="打印浓度"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {paperTypes.map(option => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      className={chipClass(
-                        calibration.paperType === option.value
+                    <div className="flex min-h-48 justify-center rounded bg-neutral-100 p-4 dark:bg-neutral-800">
+                      {currentPreview?.image ? (
+                        <Image
+                          unoptimized
+                          src={'data:image/png;base64,' + currentPreview.image}
+                          alt={bean.name}
+                          width={canvas.width}
+                          height={canvas.height}
+                          className="h-auto max-h-[42vh] w-auto max-w-full rounded-sm object-contain"
+                        />
+                      ) : (
+                        <p role="status" className="self-center text-sm">
+                          {currentPreview?.error ?? '正在绘制豆卡…'}
+                        </p>
                       )}
-                      disabled={busy}
-                      onClick={() =>
-                        applyCalibration({ paperType: option.value }, true)
-                      }
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={calibration.ignoreNoChip}
-                    disabled={busy}
-                    onChange={event =>
-                      applyCalibration(
-                        { ignoreNoChip: event.target.checked },
-                        true
-                      )
-                    }
-                  />
-                  第三方纸模式（无芯片标签纸保持开启）
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  <div data-vaul-no-drag>
-                    <ElasticSlider
-                      label="左右"
-                      min={-8}
-                      max={8}
-                      step={0.5}
-                      value={calibration.offsetXmm}
-                      formatValue={signedMm}
-                      onValueChange={value =>
-                        applyCalibration({ offsetXmm: value }, false)
-                      }
-                      onValueCommit={value =>
-                        applyCalibration({ offsetXmm: value }, true)
-                      }
-                      {...sliderBase}
-                      aria-label="左右微调"
-                    />
-                  </div>
-                  <div data-vaul-no-drag>
-                    <ElasticSlider
-                      label="上下"
-                      min={-5}
-                      max={5}
-                      step={0.5}
-                      value={calibration.offsetYmm}
-                      formatValue={signedMm}
-                      onValueChange={value =>
-                        applyCalibration({ offsetYmm: value }, false)
-                      }
-                      onValueCommit={value =>
-                        applyCalibration({ offsetYmm: value }, true)
-                      }
-                      {...sliderBase}
-                      aria-label="上下微调"
-                    />
-                  </div>
-                </div>
-              </div>
+                    </div>
+                    {template === '深色档案' && (
+                      <p className={hintTextClass}>
+                        深色底在热敏纸上会糊成一片，打印时会改用黑字白底的版本。
+                      </p>
+                    )}
 
-              {/* 打印机连接 */}
-              <div className="space-y-3 border-t border-neutral-200/60 pt-4 dark:border-neutral-800">
-                {session?.connected ? (
-                  <>
-                    <div className="flex items-center justify-between text-sm">
-                      <span>
-                        已连接 {session.name || '硕方打印机'}
-                        {typeof session.batteryBars === 'number' &&
-                        session.batteryBars >= 0
-                          ? ' · 电量 ' + session.batteryBars + '/4'
-                          : ''}
-                      </span>
+                    <Section
+                      title="打印机"
+                      footer="支持硕方 T50、T56、T80 系列蓝牙打印机"
+                    >
+                      <SettingRow
+                        label="打印机"
+                        description={printerSummary || undefined}
+                        onClick={() => setPage('connect')}
+                        isLast
+                      >
+                        <span className="flex items-center gap-1.5 text-sm text-neutral-600 dark:text-neutral-300">
+                          {connected ? connected.name : '未连接'}
+                          <ChevronRight className="size-4 text-neutral-400" />
+                        </span>
+                      </SettingRow>
+                    </Section>
+
+                    <Section title="打印设置">
+                      <SettingRow
+                        label="打印校准"
+                        description={`浓度 ${calibration.density} · ${paperTypeLabel(calibration.paperType)} · 左右 ${signedMm(calibration.offsetXmm)} mm`}
+                        onClick={() => setCalibrationOpen(open => !open)}
+                        isLast={!calibrationOpen}
+                      >
+                        <ChevronDown
+                          className={`size-4 text-neutral-400 transition-transform duration-200 ${
+                            calibrationOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </SettingRow>
+                      {calibrationOpen && (
+                        <>
+                          <div className="grid grid-cols-3 gap-2 p-3">
+                            <div data-vaul-no-drag>
+                              <ElasticSlider
+                                label="浓度"
+                                min={1}
+                                max={15}
+                                step={1}
+                                value={calibration.density}
+                                onValueChange={value =>
+                                  applyCalibration({ density: value }, false)
+                                }
+                                onValueCommit={value =>
+                                  applyCalibration({ density: value }, true)
+                                }
+                                {...sliderBase}
+                                aria-label="打印浓度"
+                              />
+                            </div>
+                            <div data-vaul-no-drag>
+                              <ElasticSlider
+                                label="左右"
+                                min={-8}
+                                max={8}
+                                step={0.5}
+                                value={calibration.offsetXmm}
+                                formatValue={value => signedMm(value) + ' mm'}
+                                onValueChange={value =>
+                                  applyCalibration({ offsetXmm: value }, false)
+                                }
+                                onValueCommit={value =>
+                                  applyCalibration({ offsetXmm: value }, true)
+                                }
+                                {...sliderBase}
+                                aria-label="左右微调"
+                              />
+                            </div>
+                            <div data-vaul-no-drag>
+                              <ElasticSlider
+                                label="上下"
+                                min={-5}
+                                max={5}
+                                step={0.5}
+                                value={calibration.offsetYmm}
+                                formatValue={value => signedMm(value) + ' mm'}
+                                onValueChange={value =>
+                                  applyCalibration({ offsetYmm: value }, false)
+                                }
+                                onValueCommit={value =>
+                                  applyCalibration({ offsetYmm: value }, true)
+                                }
+                                {...sliderBase}
+                                aria-label="上下微调"
+                              />
+                            </div>
+                          </div>
+                          <div className="setting-divider" />
+                          <SettingRow label="纸张类型">
+                            <SettingSelect
+                              value={String(calibration.paperType)}
+                              options={paperTypes}
+                              onChange={value =>
+                                applyCalibration(
+                                  { paperType: Number(value) },
+                                  true
+                                )
+                              }
+                              ariaLabel="纸张类型"
+                            />
+                          </SettingRow>
+                          <SettingRow label="第三方纸模式" isLast>
+                            <SettingToggle
+                              checked={calibration.ignoreNoChip}
+                              onChange={checked =>
+                                applyCalibration(
+                                  { ignoreNoChip: checked },
+                                  true
+                                )
+                              }
+                              ariaLabel="第三方纸模式"
+                            />
+                          </SettingRow>
+                        </>
+                      )}
+                    </Section>
+                    {calibrationOpen && (
+                      <p className={`-mt-3 px-3.5 ${hintTextClass}`}>
+                        使用无芯片标签纸时请保持第三方纸模式开启。
+                      </p>
+                    )}
+
+                    <div className="space-y-2">
+                      {printError && (
+                        <p role="alert" className={errorTextClass}>
+                          {printError}
+                        </p>
+                      )}
+                      {!isThermalSize(size) && (
+                        <p className={hintTextClass}>
+                          电子卡比例只用于预览，选择带 mm 的尺寸后可以打印。
+                        </p>
+                      )}
                       <button
                         type="button"
-                        className="text-xs text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
-                        disabled={busy}
-                        onClick={() =>
-                          void run('正在断开…', async () => {
-                            await printer.disconnect();
-                            setSession(undefined);
-                          })
-                        }
+                        className={primaryButtonClass}
+                        disabled={printing || !currentPreview?.image}
+                        onClick={() => void print()}
                       >
-                        断开
+                        {printing ? (
+                          <>
+                            <LoaderCircle
+                              className={`size-4 ${spinnerClass}`}
+                            />
+                            正在打印…
+                          </>
+                        ) : (
+                          '打印一张'
+                        )}
                       </button>
                     </div>
-                    <button
-                      type="button"
-                      className="w-full rounded-lg bg-neutral-800 py-2.5 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-50 dark:bg-neutral-200 dark:text-neutral-900 dark:hover:bg-neutral-300"
-                      disabled={busy || !currentPreview?.image}
-                      onClick={() =>
-                        void run('正在打印…', async () => {
-                          await printer.printLabel({
-                            ...request,
-                            paper,
-                            density: calibration.density,
-                            paperType: calibration.paperType,
-                            ignoreNoChip: calibration.ignoreNoChip,
-                            mirror: true,
-                            offsetXmm: calibration.offsetXmm,
-                            offsetYmm: calibration.offsetYmm,
-                          });
-                          if (active.current) setMessage('打印完成');
-                        })
-                      }
-                    >
-                      打印一张（{paper}）
-                    </button>
-                  </>
+                  </div>
                 ) : (
-                  <>
+                  <div className="space-y-5 p-4">
+                    <div className="flex flex-col items-center gap-2 px-4 py-6 text-center">
+                      <span className="mb-1 text-neutral-400">
+                        {scanStatus.icon}
+                      </span>
+                      <p
+                        role="status"
+                        className={`text-sm ${
+                          scanState === 'error'
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-neutral-800 dark:text-neutral-200'
+                        }`}
+                      >
+                        {scanStatus.title}
+                      </p>
+                      <p className={hintTextClass}>{scanStatus.hint}</p>
+                      {scanError && (
+                        <p role="alert" className={errorTextClass}>
+                          {scanError}
+                        </p>
+                      )}
+                    </div>
+
+                    {connected && (
+                      <Section title="当前打印机">
+                        <SettingRow
+                          label={connected.name}
+                          description={printerSummary || undefined}
+                          isLast
+                        >
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void disconnect()}
+                            className="rounded-full bg-neutral-200/60 px-3 py-1.5 text-xs font-medium text-neutral-700 transition active:scale-95 disabled:opacity-50 dark:bg-neutral-700 dark:text-neutral-200"
+                          >
+                            断开
+                          </button>
+                        </SettingRow>
+                      </Section>
+                    )}
+
+                    {likelyPrinters.length > 0 && (
+                      <Section title="打印机">
+                        {likelyPrinters.map((device, index) => (
+                          <SettingRow
+                            key={device.id}
+                            label={device.name || '未命名设备'}
+                            description={`硕方热敏打印机 · ${signalLabel(
+                              device.rssi
+                            )}`}
+                            onClick={() => void connect(device)}
+                            disabled={busy}
+                            isLast={index === likelyPrinters.length - 1}
+                          >
+                            {connectingId === device.id ? (
+                              <LoaderCircle
+                                className={`size-4 ${spinnerClass} text-neutral-400`}
+                              />
+                            ) : (
+                              <ChevronRight className="size-4 text-neutral-400" />
+                            )}
+                          </SettingRow>
+                        ))}
+                      </Section>
+                    )}
+
+                    {otherDevices.length > 0 &&
+                      (showOtherDevices ? (
+                        <Section
+                          title="其他附近设备"
+                          footer="没有搜到打印机时，可以在这里按实际广播名选择。"
+                        >
+                          {otherDevices.map((device, index) => (
+                            <SettingRow
+                              key={device.id}
+                              label={device.name || '未命名设备'}
+                              description={`附近蓝牙设备 · ${signalLabel(
+                                device.rssi
+                              )}`}
+                              onClick={() => void connect(device)}
+                              disabled={busy}
+                              isLast={index === otherDevices.length - 1}
+                            >
+                              <ChevronRight className="size-4 text-neutral-400" />
+                            </SettingRow>
+                          ))}
+                        </Section>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setShowOtherDevices(true)}
+                          className={`flex items-center gap-1 px-3.5 text-xs font-medium text-neutral-600 disabled:opacity-50 dark:text-neutral-300`}
+                        >
+                          没有看到打印机？显示其他 {otherDevices.length}{' '}
+                          台附近设备
+                        </button>
+                      ))}
+
                     <button
                       type="button"
-                      className={buttonClass + ' w-full'}
-                      disabled={busy}
-                      onClick={() => void handleScan()}
+                      className={secondaryButtonClass}
+                      disabled={busy || scanState === 'scanning'}
+                      onClick={() => void scan()}
                     >
-                      搜索附近蓝牙设备
+                      重新搜索
                     </button>
-                    {!!devices.length && (
-                      <ul className="max-h-52 space-y-2 overflow-y-auto">
-                        {devices.map(device => (
-                          <li key={device.id}>
-                            <button
-                              type="button"
-                              className={buttonClass + ' w-full text-left'}
-                              disabled={busy}
-                              onClick={() => void handleConnect(device)}
-                            >
-                              <span className="block break-words">
-                                {device.name || '未命名设备'}
-                              </span>
-                              <span className="text-xs text-neutral-500">
-                                {device.likelyPrinter ? '疑似硕方 · ' : ''}
-                                {device.rssi} dBm · {device.id.slice(-6)}
-                              </span>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    <p className="text-xs text-neutral-500">
-                      开机后保持硕方官方 App 退出，扫描列表按疑似硕方优先排序。
-                    </p>
-                  </>
+                  </div>
                 )}
-                {busy && (
-                  <button
-                    type="button"
-                    className={buttonClass}
-                    onClick={() => void printer.disconnect().catch(() => {})}
-                  >
-                    取消
-                  </button>
-                )}
-              </div>
-
-              {message && (
-                <p role="status" className="text-sm whitespace-pre-line">
-                  {message}
-                </p>
-              )}
-            </div>
+              </motion.div>
+            </AnimatePresence>
           </div>
         </div>
       )}
