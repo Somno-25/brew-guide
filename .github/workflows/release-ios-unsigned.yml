@@ -57,7 +57,7 @@ jobs:
             printf '%s\n' "App is unexpectedly signed" >&2
             exit 1
           fi
-          lipo -verify_arch arm64 "$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+          lipo "$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")" -verify_arch arm64
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           ditto "$app" "$RUNNER_TEMP/ipa/Payload/App.app"
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/$filename" Payload)
