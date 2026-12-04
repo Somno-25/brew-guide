@@ -539,23 +539,10 @@ private struct ThermalLabelView: View {
                 // 顶栏文字用黑字白底，下方压一条不承载文字的实心黑条：203 DPI 热敏纸上
                 // 黑底白字的细笔画会糊死（.firstTextBaseline 让纯英文签名与中文日期严格水平齐平）
                 VStack(spacing: 0) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(spec.defaultHeaderTitle)
-                            .font(.system(size: 11.5, weight: .bold))
-                            .tracking(0.6)
-                            .foregroundStyle(Color.black)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                        Spacer(minLength: 4)
-                        Text([spec.roast, spec.dateText].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.system(size: 11.5, weight: .bold).monospacedDigit())
-                            .foregroundStyle(Color.black)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.top, 6)
-                    .padding(.bottom, 4.5)
+                    adaptiveHeader(titleSize: 11.5, tracking: 0.6, metaSize: 11.5)
+                        .padding(.horizontal, 9)
+                        .padding(.top, 6)
+                        .padding(.bottom, 4.5)
                     headerBar
                 }
 
@@ -596,35 +583,34 @@ private struct ThermalLabelView: View {
 
                 solidRule
 
-                // 产地/处理/品种/海拔：放开到最多 2 行 + .medium 字重，不再被压成蚂蚁字或截出 ...
-                let metaLine = [spec.compactOrigin, spec.process, spec.variety, spec.altitude]
+                // 产地/处理/品种/海拔：逐段排布，一行放不下时整段换行，分隔符不会留在行尾
+                let metaItems = [spec.compactOrigin, spec.process, spec.variety, spec.altitude]
                     .filter { !$0.isEmpty }
-                    .joined(separator: " · ")
-                Text(metaLine.isEmpty ? spec.roastFull : metaLine)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.black)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.86)
-                    .lineSpacing(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4.5)
+                Group {
+                    if metaItems.isEmpty {
+                        Text(spec.roastFull)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.black)
+                    } else {
+                        fittedFlowList(metaItems, separator: "·", weight: .medium,
+                                       sizes: [11.5, 10.5, 9.5], maxRows: 2,
+                                       spacing: 3.5, lineSpacing: 2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
 
                 solidRule
 
                 // 风味主区（放大字号 + .semibold 防笔画堵死，充分利用主区空间）
-                VStack(alignment: .leading, spacing: 2.5) {
-                    let notes = spec.flavors.isEmpty ? ["待杯测记录"] : spec.flavors
-                    Text(notes.joined(separator: " / "))
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .foregroundStyle(Color.black)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.84)
-                        .lineSpacing(3)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
+                let notes = spec.flavors.isEmpty ? ["待杯测记录"] : spec.flavors
+                fittedFlowList(notes, separator: "/", weight: .semibold,
+                               sizes: [16.5, 15, 13.5], maxRows: 2,
+                               spacing: 4, lineSpacing: 3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
 
                 solidRule
 
@@ -660,23 +646,12 @@ private struct ThermalLabelView: View {
             VStack(spacing: 0) {
                 // 顶栏同上：黑字白底，实心黑条不承载文字
                 VStack(spacing: 0) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(spec.defaultHeaderTitle)
-                            .font(.system(size: isThermal ? 11 : 10, weight: .bold))
-                            .tracking(0.8)
-                            .foregroundStyle(Color.black)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                        Spacer(minLength: 4)
-                        Text([spec.roast, spec.dateText].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.system(size: isThermal ? 10.5 : 9.5, weight: .bold).monospacedDigit())
-                            .foregroundStyle(Color.black)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                    }
-                    .padding(.horizontal, innerPad)
-                    .padding(.top, isThermal ? 7.5 : 8)
-                    .padding(.bottom, isThermal ? 5 : 5.5)
+                    adaptiveHeader(titleSize: isThermal ? 11 : 10,
+                                   tracking: 0.8,
+                                   metaSize: isThermal ? 10.5 : 9.5)
+                        .padding(.horizontal, innerPad)
+                        .padding(.top, isThermal ? 7.5 : 8)
+                        .padding(.bottom, isThermal ? 5 : 5.5)
                     headerBar
                 }
 
@@ -732,11 +707,9 @@ private struct ThermalLabelView: View {
                         .foregroundStyle(Color.black)
 
                     let notes = spec.flavors.isEmpty ? ["待记录"] : spec.flavors
-                    Text(notes.joined(separator: "  /  "))
-                        .font(.system(size: isThermal ? 14.5 : 14.5, weight: .bold))
-                        .foregroundStyle(Color.black)
-                        .lineSpacing(3.5)
-                        .fixedSize(horizontal: false, vertical: true)
+                    fittedFlowList(notes, separator: "/", weight: .bold,
+                                   sizes: [14.5, 13.5, 12.5], maxRows: 3,
+                                   spacing: 6, lineSpacing: 3.5)
 
                     if !spec.story.isEmpty && !isThermal && !isSquare {
                         Text(spec.story)
@@ -864,6 +837,176 @@ private struct ThermalLabelView: View {
     /// 顶栏下方的实心黑条，只作识别，不放文字。
     private var headerBar: some View {
         Rectangle().fill(Color.black).frame(height: 3)
+    }
+
+    /// 顶栏：烘焙商名与「烘焙度 · 日期」同排。放不下时先整体改用紧凑字号，
+    /// 再放不下才等比缩小，尽量不把名字截成省略号；右边的日期始终完整。
+    private func adaptiveHeader(titleSize: CGFloat, tracking: CGFloat, metaSize: CGFloat) -> some View {
+        ViewThatFits(in: .horizontal) {
+            headerLine(titleSize: titleSize, tracking: tracking, metaSize: metaSize)
+            headerLine(titleSize: titleSize - 1, tracking: tracking / 2, metaSize: metaSize - 1)
+            headerLine(titleSize: titleSize - 1, tracking: tracking / 2,
+                       metaSize: metaSize - 1, scaleFloor: 0.7)
+        }
+    }
+
+    private func headerLine(titleSize: CGFloat, tracking: CGFloat, metaSize: CGFloat,
+                            scaleFloor: CGFloat = 1) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(spec.defaultHeaderTitle)
+                .font(.system(size: titleSize, weight: .bold))
+                .tracking(tracking)
+                .foregroundStyle(Color.black)
+                .lineLimit(1)
+                .minimumScaleFactor(scaleFloor)
+            Spacer(minLength: 4)
+            Text([spec.roast, spec.dateText].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.system(size: metaSize, weight: .bold).monospacedDigit())
+                .foregroundStyle(Color.black)
+                .lineLimit(1)
+                .minimumScaleFactor(scaleFloor)
+                .layoutPriority(1)
+        }
+    }
+
+    /// 逐段排布文字与分隔符：一行放不下时整段换行，分隔符不留在行尾。
+    /// 先用第一档字号，行数超过上限时逐档缩小，最后一档不再限制行数。
+    private func fittedFlowList(_ items: [String], separator: String, weight: Font.Weight,
+                                sizes: [CGFloat], maxRows: Int,
+                                spacing: CGFloat, lineSpacing: CGFloat) -> some View {
+        // 每档的内容与分隔符交替：内容、分隔符、内容……
+        let tokens = items.enumerated().flatMap { index, item -> [String] in
+            index == 0 ? [item] : [separator, item]
+        }
+        return FittedFlowList(tokensPerGroup: tokens.count, spacing: spacing,
+                              lineSpacing: lineSpacing, maxRows: maxRows) {
+            ForEach(sizes.indices, id: \.self) { group in
+                ForEach(tokens.indices, id: \.self) { index in
+                    Text(tokens[index])
+                        .font(.system(size: sizes[group], weight: weight))
+                        .foregroundStyle(Color.black)
+                        .lineLimit(2)
+                }
+            }
+        }
+        .clipped()
+    }
+}
+
+/// 逐段流式排布的字号梯子。子视图按「字号档位」分组平铺，每组包含同样的
+/// 逐段内容（内容与分隔符交替）。优先排第一档，行数超过上限时换下一档更小的
+/// 字号，最后一档始终采用。换行时留在行尾的分隔符移到可见范围之外（使用处
+/// 需配合 clipped），不会出现「… ·」悬在行尾。
+@available(iOS 16.0, *)
+private struct FittedFlowList: Layout {
+    var tokensPerGroup: Int
+    var spacing: CGFloat
+    var lineSpacing: CGFloat
+    var maxRows: Int
+
+    private struct Placement {
+        var point: CGPoint
+        var proposal: ProposedViewSize
+    }
+
+    private struct Arrangement {
+        var placements: [Placement]
+        var size: CGSize
+        var rows: Int
+    }
+
+    private func groupCount(_ subviews: Subviews) -> Int {
+        tokensPerGroup > 0 ? subviews.count / tokensPerGroup : 0
+    }
+
+    /// 只有有限正宽度才参与折行计算；未指定宽度时按单行排布。
+    private func usableWidth(_ proposal: ProposedViewSize) -> CGFloat {
+        if let width = proposal.width, width > 0, width.isFinite { return width }
+        return .infinity
+    }
+
+    private func arrange(group: Int, width: CGFloat, subviews: Subviews) -> Arrangement {
+        var placements: [Placement] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var contentWidth: CGFloat = 0
+        var rows = 1
+
+        for token in 0..<tokensPerGroup {
+            let subview = subviews[group * tokensPerGroup + token]
+            let isSeparator = token % 2 == 1
+            var proposal = ProposedViewSize.unspecified
+            var size = subview.sizeThatFits(proposal)
+            // 单段内容比整行还宽：独占一行，并在行内折行
+            if !isSeparator && size.width > width {
+                proposal = ProposedViewSize(width: width, height: nil)
+                size = subview.sizeThatFits(proposal)
+            }
+            if x > 0 && x + size.width > width {
+                if isSeparator {
+                    // 分隔符放不进当前行：移出可见范围，后面的内容从新行开始
+                    placements.append(Placement(point: CGPoint(x: width + 1, y: y), proposal: proposal))
+                    x = width
+                    continue
+                }
+                // 内容放不进当前行：把刚排在行尾的分隔符也移出可见范围，再换行
+                placements[placements.count - 1].point.x = width + 1
+                x = 0
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+                rows += 1
+            }
+            placements.append(Placement(point: CGPoint(x: x, y: y), proposal: proposal))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            contentWidth = max(contentWidth, x - spacing)
+        }
+        return Arrangement(placements: placements,
+                           size: CGSize(width: contentWidth, height: y + rowHeight),
+                           rows: rows)
+    }
+
+    private func selectGroup(width: CGFloat, subviews: Subviews) -> Int {
+        let groups = groupCount(subviews)
+        // 最后一档始终采用，不参与筛选
+        for group in 0..<max(0, groups - 1) {
+            if arrange(group: group, width: width, subviews: subviews).rows <= maxRows {
+                return group
+            }
+        }
+        return max(0, groups - 1)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard groupCount(subviews) > 0 else { return .zero }
+        let width = usableWidth(proposal)
+        let arrangement = arrange(group: selectGroup(width: width, subviews: subviews),
+                                  width: width, subviews: subviews)
+        return CGSize(width: proposal.width ?? arrangement.size.width,
+                      height: arrangement.size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard groupCount(subviews) > 0 else { return }
+        let width = usableWidth(ProposedViewSize(width: bounds.width, height: bounds.height))
+        let group = selectGroup(width: width, subviews: subviews)
+        let placements = arrange(group: group, width: width, subviews: subviews).placements
+        for index in subviews.indices {
+            let token = index - group * tokensPerGroup
+            if (0..<tokensPerGroup).contains(token) {
+                subviews[index].place(
+                    at: CGPoint(x: bounds.minX + placements[token].point.x,
+                                y: bounds.minY + placements[token].point.y),
+                    anchor: .topLeading,
+                    proposal: placements[token].proposal)
+            } else {
+                // 未选中的字号档位：移到可见范围之外
+                subviews[index].place(at: CGPoint(x: bounds.minX - 10_000, y: bounds.minY),
+                                      anchor: .topLeading,
+                                      proposal: .zero)
+            }
+        }
     }
 }
 
