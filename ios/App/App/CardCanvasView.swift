@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 自适应容器缩放的实时预览视图：内部永远按 `CardSize.canvasSize` 渲染，
 /// 再整体按比例缩放，确保屏幕所见与导出 PNG/PDF 100% 像素一致。
+@available(iOS 16.0, *)
 struct ScaledCardView: View {
     let spec: CardSpec
 
@@ -22,6 +23,7 @@ struct ScaledCardView: View {
 }
 
 /// 纯 SwiftUI 豆卡画布入口：预览、PNG 导出、PDF 导出全部复用这一个视图。
+@available(iOS 16.0, *)
 struct CardCanvasView: View {
     let spec: CardSpec
 
@@ -46,6 +48,7 @@ struct CardCanvasView: View {
 
 // MARK: - 1. 纸感豆卡（精品馆克制纸卡风）
 
+@available(iOS 16.0, *)
 private struct PaperCardView: View {
     let spec: CardSpec
 
@@ -269,6 +272,7 @@ private struct PaperCardView: View {
 
 // MARK: - 2. 深色档案（炭黑金线精品档案风）
 
+@available(iOS 16.0, *)
 private struct ArchiveCardView: View {
     let spec: CardSpec
 
@@ -491,6 +495,7 @@ private struct ArchiveCardView: View {
 
 // MARK: - 3. 黑白热敏豆签（纯黑白 1-bit 高对比，专为豆袋/豆罐贴纸与家用打印优化）
 
+@available(iOS 16.0, *)
 private struct ThermalLabelView: View {
     let spec: CardSpec
 
@@ -832,6 +837,7 @@ private struct ThermalLabelView: View {
 
 // MARK: - 条码条（纯 SwiftUI 几何图形，无外部字体依赖）
 
+@available(iOS 16.0, *)
 private struct BarcodeStripView: View {
     let widths: [CGFloat]
     let color: Color
