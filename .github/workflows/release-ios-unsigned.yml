@@ -1,0 +1,104 @@
+name: Release unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-unsigned-release
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    if: github.repository == 'Somno-25/brew-guide' && github.ref == 'refs/heads/feat/beancard-thermal'
+    runs-on: macos-26
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+      filename: ${{ steps.package.outputs.filename }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm exec cap sync ios
+
+      - name: Test Supvan protocol fixtures
+        run: |
+          swiftc ios/App/App/Supvan{Protocol,LZMA}.swift scripts/test-supvan.swift -o "$RUNNER_TEMP/test-supvan"
+          "$RUNNER_TEMP/test-supvan"
+
+      - name: Archive for iPhone with signing disabled
+        run: |
+          # Start above upstream's iOS build 29. A rerun retains its build number.
+          build=$((29 + GITHUB_RUN_NUMBER))
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/BrewGuide.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            CURRENT_PROJECT_VERSION="$build" archive
+
+      - name: Package and inspect IPA
+        id: package
+        run: |
+          app="$RUNNER_TEMP/BrewGuide.xcarchive/Products/Applications/App.app"
+          version=$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")
+          build=$(plutil -extract CFBundleVersion raw "$app/Info.plist")
+          tag="ios-v$version.$build"
+          filename="BrewGuide-$tag-unsigned.ipa"
+
+          test "$version" = "$(node -p 'require("./package.json").version')"
+          test "$build" -eq "$((29 + GITHUB_RUN_NUMBER))"
+          test ! -e "$app/embedded.mobileprovision"
+          if codesign -d "$app" 2>/dev/null; then
+            printf '%s\n' "App is unexpectedly signed" >&2
+            exit 1
+          fi
+          lipo -verify_arch arm64 "$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$app" "$RUNNER_TEMP/ipa/Payload/App.app"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/$filename" Payload)
+          unzip -tq "$filename"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "filename=$filename" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.tag }}
+          path: ${{ steps.package.outputs.filename }}
+          if-no-files-found: error
+
+  publish:
+    needs: archive
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.archive.outputs.tag }}
+      IPA: ${{ needs.archive.outputs.filename }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.archive.outputs.tag }}
+      - name: Publish GitHub release
+        run: |
+          cat > "$RUNNER_TEMP/release.md" <<'NOTES'
+          Brew Guide 自签安装用未签名 IPA。包含 40×30 mm 热敏豆卡预览及硕方 T50 Pro CoreBluetooth 直打。实际出纸待真机验收。
+
+          本构建基于 chuthree/brew-guide，采用 GPL-3.0-only。对应源码、许可文本及修改均随本 release 的 Git 标签提供。
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+            gh release upload "$TAG" "$IPA" --clobber
+            gh release edit "$TAG" --latest --notes-file "$RUNNER_TEMP/release.md"
+          else
+            gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --latest \
+              --title "Brew Guide $TAG (unsigned IPA)" --notes-file "$RUNNER_TEMP/release.md"
+          fi
+      - name: Update self-signing source
+        run: python3 scripts/publish-ios-source.py
