@@ -98,7 +98,7 @@ jobs:
       - name: Publish GitHub release
         run: |
           cat > "$RUNNER_TEMP/release.md" <<'NOTES'
-          Brew Guide 自签安装用未签名 IPA。包含从 Brew Guide 豆库生成的纸感、深色档案和热敏豆卡，并可通过蓝牙连接硕方 T50、T56、T80 系列打印机直打热敏豆卡。实际出纸效果以真机为准。
+          Brew Guide 自签安装用未签名 IPA。包含从 Brew Guide 豆库生成的五款黑白豆卡（热敏豆签、大字、规格表、日期牌、批号牌），并可通过蓝牙连接硕方 T50、T56、T80 系列打印机直打。实际出纸效果以真机为准。
 
           本构建基于 chuthree/brew-guide，采用 GPL-3.0-only。对应源码、许可文本及修改均随本 release 的 Git 标签提供。
           NOTES
