@@ -23,7 +23,7 @@ final class ThermalPrinterPlugin: CAPPlugin, CAPBridgedPlugin {
             logger.info("ThermalPrinter.scan invoked from Capacitor")
             // 边搜边报：每发现一台设备就推给界面，返回值是扫描结束时的完整列表
             printer.onDevicesChanged = { [weak self] devices in
-                self?.notifyListeners("devices", ["devices": devices])
+                self?.notifyListeners("devices", data: ["devices": devices])
             }
             do {
                 call.resolve(["devices": try await printer.scan()])
