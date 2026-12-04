@@ -10,7 +10,7 @@ final class ThermalPrinterPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "ThermalPrinterPlugin"
     let jsName = "ThermalPrinter"
     let pluginMethods: [CAPPluginMethod] = [
-        "renderCard", "scan", "connect", "getConnection", "printLabel", "disconnect",
+        "renderCard", "scan", "stopScan", "connect", "getConnection", "printLabel", "disconnect",
     ].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
@@ -21,12 +21,23 @@ final class ThermalPrinterPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func scan(_ call: CAPPluginCall) {
         Task { @MainActor in
             logger.info("ThermalPrinter.scan invoked from Capacitor")
+            // 边搜边报：每发现一台设备就推给界面，返回值是扫描结束时的完整列表
+            printer.onDevicesChanged = { [weak self] devices in
+                self?.notifyListeners("devices", ["devices": devices])
+            }
             do {
                 call.resolve(["devices": try await printer.scan()])
             } catch {
                 logger.error("Scan failed: \(error.localizedDescription, privacy: .public)")
                 call.reject(error.localizedDescription)
             }
+        }
+    }
+
+    @objc func stopScan(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            printer.stopScan()
+            call.resolve()
         }
     }
 
@@ -209,6 +220,12 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
     private var lastStatus: SupvanProtocol.Status?
     private var lastMedia: SupvanProtocol.MediaInfo?
     private var operationInFlight = false
+    // 每次开始或停止搜索都会递增；搜索循环据此判断自己是否已被停止
+    private var scanGeneration = 0
+    private static let scanWindow: TimeInterval = 10
+
+    /// 搜索到设备时回调完整列表，供界面边搜边报。
+    var onDevicesChanged: (([[String: Any]]) -> Void)?
 
     var isConnected: Bool { activePeripheral != nil && writeChar != nil }
 
@@ -270,27 +287,37 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
         return manager
     }
 
-    /// 扫描附近 BLE 设备：不按名称过滤（硕方广播名不固定），
-    /// 找到疑似硕方设备后提前结束，最迟 8 秒返回完整列表。
+    /// 扫描附近 BLE 设备：不按名称过滤（硕方广播名不固定）。对照原版 ThermalPrintSheet：
+    /// 打开面板即开始搜索，设备随发现随报给界面，关闭面板或开始连接时停止；
+    /// 最长持续 10 秒后自行结束并返回完整列表。
     func scan() async throws -> [[String: Any]] {
+        scanGeneration += 1
+        let generation = scanGeneration
         let manager = try await ensurePoweredOnCentral()
+        // 等待蓝牙开启或授权期间搜索已被停止（或被新的一次搜索取代）：不再开始
+        guard generation == scanGeneration else { return currentDevices() }
         discovered.removeAll()
         peripherals.removeAll()
         manager.scanForPeripherals(withServices: nil,
                                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
-        // 扫描不打断已有连接；结束后只停扫描
-        defer { if manager.isScanning { manager.stopScan() } }
+        // 扫描不打断已有连接；只有仍是当前这次搜索时才停，避免停掉后来开始的新搜索
+        defer { if generation == scanGeneration && manager.isScanning { manager.stopScan() } }
 
-        let start = ProcessInfo.processInfo.systemUptime
-        let minimumLikelyWait: TimeInterval = 3
-        let totalWindow: TimeInterval = 8
-        while true {
-            let elapsed = ProcessInfo.processInfo.systemUptime - start
-            if elapsed >= totalWindow { break }
-            if elapsed >= minimumLikelyWait && discovered.contains(where: { $0.likelyPrinter }) { break }
-            try await Task.sleep(nanoseconds: 100_000_000)
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.scanWindow
+        while generation == scanGeneration && ProcessInfo.processInfo.systemUptime < deadline {
+            try await Task.sleep(nanoseconds: 200_000_000)
         }
-        return discovered
+        return currentDevices()
+    }
+
+    /// 立即停止搜索；正在进行的那次 scan 随即返回已发现的设备。
+    func stopScan() {
+        scanGeneration += 1
+        if central?.isScanning == true { central?.stopScan() }
+    }
+
+    private func currentDevices() -> [[String: Any]] {
+        discovered
             .sorted {
                 if $0.likelyPrinter != $1.likelyPrinter { return $0.likelyPrinter }
                 return $0.rssi > $1.rssi
@@ -315,7 +342,8 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
             manager.cancelPeripheralConnection(previous)
         }
         cleanupConnection()
-        if manager.isScanning { manager.stopScan() }
+        // 选定设备后不再继续搜索（对照原版 connect 开头的 stopScan）
+        stopScan()
         activePeripheral = device
         activeDisplayName = discovered.first { $0.peripheral.identifier == id }?.name ?? ""
         device.delegate = self
@@ -627,6 +655,7 @@ private final class SupvanPrinterSession: NSObject, CBCentralManagerDelegate, CB
             } else {
                 discovered.append(item)
             }
+            onDevicesChanged?(currentDevices())
         }
     }
 

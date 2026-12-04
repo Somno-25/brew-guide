@@ -28,11 +28,12 @@ struct RenderCards {
         ]
         // 边界样例：超长烘焙商名、超长参数行、多风味词，用于核对顶栏退让与逐段换行。
         let longName = roasted.merging(["roasterSignature": "SOMNO ROASTERY WORKSHOP"]) { _, new in new }
+        let veryLongName = roasted.merging(["roasterSignature": "SOMNO SPECIALTY COFFEE ROASTERY"]) { _, new in new }
         let longMeta = roasted.merging([
             "process": "厌氧慢速日晒", "variety": "74158 / 瑰夏", "farm": "孔加处理站",
         ]) { _, new in new }
         let manyFlavors = roasted.merging([
-            "flavors": ["草莓", "茉莉", "桃子", "蜂蜜", "黑巧克力"],
+            "flavors": ["白桃乌龙", "茉莉花茶", "柑橘", "蜂蜜", "黑巧克力"],
         ]) { _, new in new }
         let cards: [(name: String, fields: [String: Any], template: CardTemplate, size: CardSize, inkOnPaper: Bool)] = [
             ("thermal-40x30", roasted, .thermal, .thermal40x30, false),
@@ -40,6 +41,7 @@ struct RenderCards {
             ("thermal-40x30-many-flavors", manyFlavors, .thermal, .thermal40x30, false),
             ("thermal-40x60", roasted, .thermal, .thermal40x60, false),
             ("thermal-40x60-long-name", longName, .thermal, .thermal40x60, false),
+            ("thermal-40x60-very-long-name", veryLongName, .thermal, .thermal40x60, false),
             ("thermal-50x70", roasted, .thermal, .thermal50x70, false),
             ("thermal-50x70-long-meta", longMeta, .thermal, .thermal50x70, false),
             ("archive-50x70-ink-on-paper", roasted, .archive, .thermal50x70, true),
