@@ -13,11 +13,19 @@
       "iconURL": "https://raw.githubusercontent.com/Somno-25/brew-guide/source/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
       "tintColor": "1C1917",
       "version": "1.7.6",
-      "versionDate": "2026-12-04T13:58:04Z",
+      "versionDate": "2026-12-04T14:08:38Z",
       "versionDescription": "使用 Brew Guide 豆库生成纸感、深色档案和热敏豆卡，支持硕方 T50 Pro 蓝牙直打。",
-      "downloadURL": "https://github.com/Somno-25/brew-guide/releases/download/ios-v1.7.6.37/BrewGuide-ios-v1.7.6.37-unsigned.ipa",
-      "size": 6013838,
+      "downloadURL": "https://github.com/Somno-25/brew-guide/releases/download/ios-v1.7.6.38/BrewGuide-ios-v1.7.6.38-unsigned.ipa",
+      "size": 6016421,
       "versions": [
+        {
+          "version": "1.7.6",
+          "buildVersion": "38",
+          "date": "2026-12-04T14:08:38Z",
+          "localizedDescription": "使用 Brew Guide 豆库生成纸感、深色档案和热敏豆卡，支持硕方 T50 Pro 蓝牙直打。",
+          "downloadURL": "https://github.com/Somno-25/brew-guide/releases/download/ios-v1.7.6.38/BrewGuide-ios-v1.7.6.38-unsigned.ipa",
+          "size": 6016421
+        },
         {
           "version": "1.7.6",
           "buildVersion": "37",
