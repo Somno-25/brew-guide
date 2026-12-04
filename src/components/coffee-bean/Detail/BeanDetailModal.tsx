@@ -6,6 +6,7 @@ import {
 } from '@/lib/coffee-beans/roastingBatch';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { useIsPresent } from 'framer-motion';
 import dynamic from 'next/dynamic';
 import { CoffeeBean } from '@/types/app';
@@ -74,6 +75,12 @@ const ThermalBeanCard = dynamic(
   () => import('@/components/coffee-bean/Print/ThermalBeanCard'),
   { ssr: false }
 );
+
+// 蓝牙热敏打印只在打包的 iOS 应用里可用；网页与 Android 不显示入口
+const thermalCardSupported =
+  Capacitor.isNativePlatform() &&
+  Capacitor.getPlatform() === 'ios' &&
+  Capacitor.isPluginAvailable('ThermalPrinter');
 
 const BeanPrintModal = dynamic(
   () => import('@/components/coffee-bean/Print/BeanPrintModal'),
@@ -833,7 +840,11 @@ const BeanDetailModal: React.FC<BeanDetailModalProps> = ({
               onGoToNotes={handleGoToNotes}
               onGoToRoast={handleGoToRoast}
               onPrint={() => setPrintModalOpen(true)}
-              onThermalCard={() => setThermalCardOpen(true)}
+              onThermalCard={
+                thermalCardSupported
+                  ? () => setThermalCardOpen(true)
+                  : undefined
+              }
               onEdit={onEdit}
               onDelete={onDelete}
               onShare={onShare}

@@ -37,6 +37,8 @@ struct CardSpec: Hashable {
     var style: CardStyle
 
     // Brew Guide adapter for the original rendering model.
+    // 数据映射规则对照原豆卡 `BrewGuideImport.swift`：评分 50–100 视为杯测分进徽章、
+    // 1–5 星写入文案；生豆头部固定 GREEN BEAN，烘焙商转作生豆商展示。
     init(fields: [String: Any], style: CardStyle) {
         func text(_ key: String) -> String { fields[key] as? String ?? "" }
         isGreenBean = fields["isGreenBean"] as? Bool ?? false
@@ -53,14 +55,27 @@ struct CardSpec: Hashable {
         weightText = text("weightText")
         priceText = text("priceText")
         story = text("story")
-        roasterSignature = text("roasterSignature")
+        let roaster = text("roasterSignature")
+        roasterSignature = isGreenBean ? "" : roaster
+        importer = isGreenBean ? roaster : ""
         batchCode = text("batchCode")
         nameEn = ""
         roastFull = text("roast")
-        roast = ["中浅烘": "中浅", "中深烘": "中深"][roastFull] ?? roastFull
+        roast = ["浅烘": "浅烘", "中浅烘": "中浅", "中烘": "中烘",
+                 "中深烘": "中深", "深烘": "深烘", "意式": "意式"][roastFull] ?? roastFull
         score = 0
+        if let rating = fields["overallRating"] as? Double {
+            if rating >= 50 && rating <= 100 {
+                score = rating
+            } else if rating > 0 && rating <= 5 {
+                let formatted = rating.truncatingRemainder(dividingBy: 1) == 0
+                    ? String(Int(rating))
+                    : String(format: "%.1f", rating)
+                story = story.isEmpty ? "评分 \(formatted)/5" : "\(story)\n评分 \(formatted)/5"
+            }
+        }
         dims = []
-        flavors = fields["flavors"] as? [String] ?? []
+        flavors = Array((fields["flavors"] as? [String] ?? []).prefix(5))
         lossRateText = ""
         self.style = style
     }

@@ -9,7 +9,7 @@ concurrency:
 
 jobs:
   archive:
-    if: github.repository == 'Somno-25/brew-guide' && github.ref == 'refs/heads/feat/beancard-thermal'
+    if: github.repository == 'Somno-25/brew-guide'
     runs-on: macos-15-intel
     permissions:
       contents: read
