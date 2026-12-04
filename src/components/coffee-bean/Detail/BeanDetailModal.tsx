@@ -70,6 +70,11 @@ import RelatedRecordsSection, {
 } from './components/RelatedRecordsSection';
 import { useCoffeeBeanDraft } from './hooks/useCoffeeBeanDraft';
 
+const ThermalBeanCard = dynamic(
+  () => import('@/components/coffee-bean/Print/ThermalBeanCard'),
+  { ssr: false }
+);
+
 const BeanPrintModal = dynamic(
   () => import('@/components/coffee-bean/Print/BeanPrintModal'),
   { ssr: false }
@@ -222,6 +227,7 @@ const BeanDetailModal: React.FC<BeanDetailModalProps> = ({
   );
   const { shouldRender, isVisible, skipNextExitAnimation } =
     usePageTransitionState(isOpen);
+  const [thermalCardOpen, setThermalCardOpen] = useState(false);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [ratingBean, setRatingBean] = useState<CoffeeBean | null>(null);
   const [observedTitleVisible, setObservedTitleVisible] = useState(true);
@@ -277,6 +283,9 @@ const BeanDetailModal: React.FC<BeanDetailModalProps> = ({
 
   if (!isOpen && printModalOpen) {
     setPrintModalOpen(false);
+  }
+  if (!isOpen && thermalCardOpen) {
+    setThermalCardOpen(false);
   }
 
   const relatedRecordsTab =
@@ -801,7 +810,7 @@ const BeanDetailModal: React.FC<BeanDetailModalProps> = ({
             ? undefined
             : getStackedPageStyle(
                 isVisible,
-                isCovered || (printEnabled && printModalOpen)
+                isCovered || thermalCardOpen || (printEnabled && printModalOpen)
               )
         }
       >
@@ -824,6 +833,7 @@ const BeanDetailModal: React.FC<BeanDetailModalProps> = ({
               onGoToNotes={handleGoToNotes}
               onGoToRoast={handleGoToRoast}
               onPrint={() => setPrintModalOpen(true)}
+              onThermalCard={() => setThermalCardOpen(true)}
               onEdit={onEdit}
               onDelete={onDelete}
               onShare={onShare}
@@ -961,6 +971,13 @@ const BeanDetailModal: React.FC<BeanDetailModalProps> = ({
         onQuickDecrement={handleQuickDecrement}
         coffeeBean={isFormMode ? undefined : bean || undefined}
       />
+      {thermalCardOpen && bean && (
+        <ThermalBeanCard
+          bean={bean}
+          onClose={() => setThermalCardOpen(false)}
+        />
+      )}
+
       {/* 打印模态框 */}
       {printEnabled && (
         <BeanPrintModal

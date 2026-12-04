@@ -45,6 +45,7 @@ interface HeaderBarProps {
   onGoToNotes: () => void;
   onGoToRoast: () => void;
   onPrint: () => void;
+  onThermalCard?: () => void;
   onEdit?: (bean: CoffeeBean) => void;
   onDelete?: (bean: CoffeeBean) => void;
   onShare?: (bean: CoffeeBean) => void;
@@ -78,6 +79,7 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
   onGoToNotes,
   onGoToRoast,
   onPrint,
+  onThermalCard,
   onEdit,
   onDelete,
   onShare,
@@ -317,6 +319,7 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
             onRepurchase ||
             onDelete ||
             printEnabled ||
+            onThermalCard ||
             onConvertToGreen) && (
             <ActionMenu
               items={[
@@ -358,6 +361,16 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
                             );
                           }, 300);
                         },
+                        color: 'default' as const,
+                      },
+                    ]
+                  : []),
+                ...(onThermalCard
+                  ? [
+                      {
+                        id: 'thermal-card',
+                        label: '热敏豆卡',
+                        onClick: onThermalCard,
                         color: 'default' as const,
                       },
                     ]
