@@ -365,26 +365,27 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
                       },
                     ]
                   : []),
+                // 打包的 iOS 应用有热敏打印：「打印」直接打开热敏豆卡面板，取代原来的标签打印面板；
+                // 其它平台没有热敏打印，仍按「标签打印」开关显示原来的入口。
                 ...(onThermalCard
                   ? [
                       {
                         id: 'thermal-card',
-                        label: '热敏豆卡',
+                        label: '打印',
                         onClick: onThermalCard,
                         color: 'default' as const,
                       },
                     ]
-                  : []),
-                ...(printEnabled
-                  ? [
-                      {
-                        id: 'print',
-                        label: '打印',
-                        onClick: onPrint,
-                        color: 'default' as const,
-                      },
-                    ]
-                  : []),
+                  : printEnabled
+                    ? [
+                        {
+                          id: 'print',
+                          label: '打印',
+                          onClick: onPrint,
+                          color: 'default' as const,
+                        },
+                      ]
+                    : []),
                 ...(onRepurchase
                   ? [
                       {
