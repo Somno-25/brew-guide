@@ -161,7 +161,7 @@ done
 mkdir -p "$WORK/ios" "$WORK/scripts" "$WORK/node_modules"
 
 # 增量同步源码与静态资源到 WSL 原生盘（保留 Pods/ 和 build-rel/ 缓存实现秒级增量编译）
-rsync -a --delete --exclude='Pods' --exclude='build*' --exclude='.pods.hash' "$SRC/ios/" "$WORK/ios/"
+rsync -a --delete --exclude='Pods' --exclude='build*' --exclude='.pods.hash' --exclude='Podfile.lock' "$SRC/ios/" "$WORK/ios/"
 rsync -a "$SRC/scripts/" "$WORK/scripts/"
 
 # 仅同步 Capacitor 相关的 4 个 scope，并按 Podfile 建立精确的 .pnpm 软链接
@@ -201,9 +201,9 @@ swiftc "$TMP_TEST/SupvanProtocol.swift" "$WORK/ios/App/App/SupvanLZMA.swift" \\
   "$WORK/scripts/test-supvan.swift" -o "$TMP_TEST/test-supvan"
 "$TMP_TEST/test-supvan"
 
-# 按 Podfile + Podfile.lock 哈希按需执行 pod install
+# 按源仓库 Podfile + Podfile.lock 哈希按需执行 pod install，缓存命中时保持与 Pods/Manifest.lock 一致
 cd "$WORK/ios/App"
-POD_HASH=$(cat Podfile Podfile.lock | sha256sum | awk '{print $1}')
+POD_HASH=$(cat "$SRC/ios/App/Podfile" "$SRC/ios/App/Podfile.lock" | sha256sum | awk '{print $1}')
 NEED_POD=0
 if [ "${cleanBuild ? '1' : '0'}" = "1" ] || [ ! -f "Pods/Manifest.lock" ] || [ ! -f ".pods.hash" ] || [ "$(cat .pods.hash)" != "$POD_HASH" ]; then
   NEED_POD=1
@@ -211,6 +211,7 @@ fi
 
 if [ "$NEED_POD" = "1" ]; then
   echo "→ Pod 依赖有变化或首次构建，正在执行 pod install…"
+  cp "$SRC/ios/App/Podfile.lock" "$WORK/ios/App/Podfile.lock"
   POD_SHIMS="$TMP_TEST/pod-shims"
   mkdir -p "$POD_SHIMS"
   ln -sf "$KIT/cocoapods/shims/command" "$KIT/cocoapods/shims/plutil" \\
@@ -227,6 +228,9 @@ if [ "$NEED_POD" = "1" ]; then
   echo "$POD_HASH" > .pods.hash
 else
   echo "→ Pod 缓存命中，跳过 pod install"
+  if ! cmp -s Podfile.lock Pods/Manifest.lock 2>/dev/null; then
+    cp Pods/Manifest.lock Podfile.lock
+  fi
 fi
 
 if [ "${cleanBuild ? '1' : '0'}" = "1" ]; then
