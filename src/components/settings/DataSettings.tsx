@@ -22,6 +22,7 @@ import {
 import { S3SyncSection } from './data-settings/S3SyncSection';
 import { WebDAVSyncSection } from './data-settings/WebDAVSyncSection';
 import { SupabaseSyncSection } from './data-settings/SupabaseSyncSection';
+import { CoffeeHubSyncSection } from './data-settings/CoffeeHubSyncSection';
 import { DataManagementSection } from './data-settings/DataManagementSection';
 import WebDAVTutorialModal from './data-settings/WebDAVTutorialModal';
 import { detectAppRuntime } from '@/lib/app/runtime';
@@ -701,6 +702,9 @@ const DataSettings: React.FC<DataSettingsProps> = ({
           )}
         </SettingSection>
       )}
+
+      {/* Coffee Hub 豆仓联动（ERoast + LitaScreen） */}
+      <CoffeeHubSyncSection />
 
       {/* 数据管理设置组 */}
       <DataManagementSection onDataChange={onDataChange} />
