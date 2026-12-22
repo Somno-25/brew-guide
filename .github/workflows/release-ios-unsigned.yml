@@ -1,3 +1,5 @@
+# Manual fallback only: routine iOS builds & releases run locally in WSL via
+# `node scripts/release-local.mjs` (`npm run ios:release:local`).
 name: Release unsigned iOS IPA
 
 on:

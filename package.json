@@ -20,6 +20,8 @@
     "cap:android": "npx cap open android",
     "cap:add:ios": "npx cap add ios",
     "cap:add:android": "npx cap add android",
+    "ios:build:local": "node scripts/release-local.mjs --dry-run",
+    "ios:release:local": "node scripts/release-local.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
