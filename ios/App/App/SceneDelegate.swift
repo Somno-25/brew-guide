@@ -50,6 +50,7 @@ class MigrationBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(BrewGuideDocumentPlugin())
         bridge?.registerPluginInstance(ThermalPrinterPlugin())
+        bridge?.registerPluginInstance(BrewGuideBeanCameraPlugin())
     }
 }
 

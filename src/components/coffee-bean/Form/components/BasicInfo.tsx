@@ -1,15 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import Image from 'next/image';
 import { motion } from 'framer-motion';
-import { Camera, Image as ImageIcon, X, Plus } from 'lucide-react';
+import RecognitionImageButton from './RecognitionImageButton';
+import { Camera, Image as ImageIcon, X } from 'lucide-react';
 import AutocompleteInput from '@/components/common/forms/AutocompleteInput';
 import { ExtendedCoffeeBean } from '../types';
 import { pageVariants, pageTransition } from '../constants';
 import { DatePicker } from '@/components/common/ui/DatePicker';
-import {
-  captureImage,
-  isImageSelectionCancelled,
-} from '@/lib/utils/imageCapture';
+import type { BeanFormActions } from '../hooks/useBeanFormActions';
 import {
   getRoastProfileFromAmounts,
   getRoastProfileFromMoistureLoss,
@@ -22,8 +20,7 @@ interface BasicInfoProps {
   onBeanChange: (
     field: keyof Omit<ExtendedCoffeeBean, 'id' | 'timestamp'>
   ) => (value: string) => void;
-  onImageUpload: (file: File) => void;
-  onBackImageUpload?: (file: File) => void;
+  actions: BeanFormActions;
   editingRemaining: string | null;
   validateRemaining: () => void;
   handleCapacityBlur?: () => void;
@@ -41,6 +38,13 @@ interface BasicInfoProps {
   /** 当前是否处于“生豆转熟豆”烘焙流程（来源生豆ID） */
   roastingSourceBeanId?: string | null;
 }
+
+// 数字输入框会清空带单位的值，只处理显示，保留原始库存和精度。
+const amountInputValue = (value?: string) =>
+  String(value ?? '')
+    .trim()
+    .replace(/\s*[g克]$/i, '')
+    .replace(/\.$/, '');
 
 // 判断是否为生豆
 const isGreenBean = (
@@ -65,8 +69,7 @@ const isRoastingConversion = (
 const BasicInfo: React.FC<BasicInfoProps> = ({
   bean,
   onBeanChange,
-  onImageUpload,
-  onBackImageUpload,
+  actions,
   editingRemaining,
   validateRemaining,
   handleCapacityBlur,
@@ -78,9 +81,9 @@ const BasicInfo: React.FC<BasicInfoProps> = ({
   roasterSuggestions = [],
   roastingSourceBeanId,
 }) => {
-  // 处理容量和剩余容量的状态
-  const [capacityValue, setCapacityValue] = useState('');
-  const [remainingValue, setRemainingValue] = useState('');
+  const [editingCapacity, setEditingCapacity] = useState<string | null>(null);
+  const capacityValue = editingCapacity ?? amountInputValue(bean.capacity);
+  const remainingValue = editingRemaining ?? amountInputValue(bean.remaining);
   // 处理脱水率状态
   const [moistureLoss, setMoistureLoss] = useState('');
   const [isMoistureFocused, setIsMoistureFocused] = useState(false);
@@ -119,18 +122,9 @@ const BasicInfo: React.FC<BasicInfoProps> = ({
     updateRoastLevel(roastProfile.roastLevel);
 
     if (roastProfile.roastedAmount) {
-      setRemainingValue(roastProfile.roastedAmount);
       onBeanChange('remaining')(roastProfile.roastedAmount);
     }
   };
-
-  // 初始化和同步容量值
-  useEffect(() => {
-    setCapacityValue(bean.capacity || '');
-    setRemainingValue(
-      editingRemaining !== null ? editingRemaining : bean.remaining || ''
-    );
-  }, [bean.capacity, bean.remaining, editingRemaining]);
 
   // 判断是否处于“生豆转熟豆”的烘焙流程（用于 UI 和逻辑控制）
   const isInRoastingMode = isRoastingConversion(bean, roastingSourceBeanId);
@@ -185,20 +179,18 @@ const BasicInfo: React.FC<BasicInfoProps> = ({
 
   // 处理容量变化 - 只更新本地状态，不触发主表单更新
   const handleCapacityChange = (value: string) => {
-    setCapacityValue(value);
+    setEditingCapacity(value);
 
     if (isInRoastingMode && remainingValue) {
       syncRoastProfileFromAmounts(value, remainingValue);
     }
   };
 
-  // 处理剩余容量变化 - 只更新本地状态，不触发烘焙度计算
   const handleRemainingChange = (value: string) => {
     // 确保剩余容量不大于总容量
     if (capacityValue && parseFloat(value) > parseFloat(capacityValue)) {
       value = capacityValue;
     }
-    setRemainingValue(value);
     onBeanChange('remaining')(value);
 
     if (isInRoastingMode) {
@@ -231,26 +223,24 @@ const BasicInfo: React.FC<BasicInfoProps> = ({
     }
   };
 
-  // 处理图片选择逻辑 (相册或拍照)
-  const handleImageSelect = async (
-    source: 'camera' | 'gallery',
-    imageType: 'front' | 'back' = 'front'
-  ) => {
-    try {
-      const file = await captureImage(source);
-
-      // 根据类型使用不同的回调函数处理文件（父组件会进行压缩）
-      if (imageType === 'back' && onBackImageUpload) {
-        onBackImageUpload(file);
-      } else {
-        onImageUpload(file);
-      }
-    } catch (error) {
-      if (!isImageSelectionCancelled(error)) {
-        alert(error instanceof Error ? error.message : '图片选择失败，请重试');
-      }
-    }
-  };
+  const renderPhoto = (field: 'image' | 'backImage', src: string) => (
+    <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded bg-neutral-200/40 dark:bg-neutral-800/60">
+      <Image
+        src={src}
+        alt={field === 'image' ? '咖啡豆正面' : '咖啡豆背面'}
+        className="object-cover"
+        fill
+        sizes="64px"
+      />
+      <button
+        type="button"
+        onClick={() => onBeanChange(field)('')}
+        className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-neutral-800/80 text-white transition-colors hover:bg-red-500 dark:bg-neutral-200/80 dark:text-neutral-800 dark:hover:bg-red-500 dark:hover:text-white"
+      >
+        <X className="h-2.5 w-2.5" />
+      </button>
+    </div>
+  );
 
   const renderAddSideImageButton = (imageType: 'front' | 'back') => {
     const label = imageType === 'front' ? '正面图' : '背面图';
@@ -259,7 +249,7 @@ const BasicInfo: React.FC<BasicInfoProps> = ({
     return (
       <button
         type="button"
-        onClick={() => handleImageSelect('gallery', imageType)}
+        onClick={() => actions.selectImage('gallery', imageType)}
         className="flex h-16 w-16 shrink-0 items-center justify-center rounded bg-neutral-200/40 transition-colors hover:bg-neutral-200/60 dark:bg-neutral-800/60 dark:hover:bg-neutral-800/80"
         title={title}
       >
@@ -284,135 +274,37 @@ const BasicInfo: React.FC<BasicInfoProps> = ({
         <label className="block text-xs font-medium text-neutral-500 dark:text-neutral-400">
           咖啡豆图片
         </label>
-        {/* 图片选择区 - 多种状态，烘焙商图标仅用于显示，不存储到数据 */}
-        <div className="flex w-full items-end gap-2">
-          {bean.image && bean.backImage ? (
-            /* 状态: 用户正面图 + 用户背面图 */
-            <>
-              <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded bg-neutral-200/40 dark:bg-neutral-800/60">
-                <Image
-                  src={bean.image}
-                  alt="咖啡豆正面"
-                  className="object-cover"
-                  fill
-                  sizes="64px"
-                />
-                <button
-                  type="button"
-                  onClick={() => onBeanChange('image')('')}
-                  className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-neutral-800/80 text-white transition-colors hover:bg-red-500 dark:bg-neutral-200/80 dark:text-neutral-800 dark:hover:bg-red-500 dark:hover:text-white"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </button>
+        <fieldset
+          disabled={!!actions.busy}
+          className="flex w-full min-w-0 flex-wrap items-end gap-2"
+        >
+          {bean.image ? (
+            renderPhoto('image', bean.image)
+          ) : roasterLogo ? (
+            <button
+              type="button"
+              className="relative h-16 w-16 shrink-0 cursor-pointer overflow-hidden rounded bg-neutral-200/40 dark:bg-neutral-800/60"
+              onClick={() => actions.selectImage('gallery', 'front')}
+              title="点击替换为自定义图片"
+            >
+              <Image
+                src={roasterLogo}
+                alt="烘焙商图标"
+                className="object-cover opacity-40"
+                fill
+                sizes="64px"
+              />
+              <div className="absolute inset-0 flex items-center justify-center">
+                <ImageIcon className="h-5 w-5 text-neutral-400 dark:text-neutral-500" />
               </div>
-              <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded bg-neutral-200/40 dark:bg-neutral-800/60">
-                <Image
-                  src={bean.backImage}
-                  alt="咖啡豆背面"
-                  className="object-cover"
-                  fill
-                  sizes="64px"
-                />
-                <button
-                  type="button"
-                  onClick={() => onBeanChange('backImage')('')}
-                  className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-neutral-800/80 text-white transition-colors hover:bg-red-500 dark:bg-neutral-200/80 dark:text-neutral-800 dark:hover:bg-red-500 dark:hover:text-white"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </button>
-              </div>
-            </>
-          ) : bean.image && !bean.backImage ? (
-            /* 状态: 用户正面图 + 添加背面按钮 */
-            <>
-              <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded bg-neutral-200/40 dark:bg-neutral-800/60">
-                <Image
-                  src={bean.image}
-                  alt="咖啡豆正面"
-                  className="object-cover"
-                  fill
-                  sizes="64px"
-                />
-                <button
-                  type="button"
-                  onClick={() => onBeanChange('image')('')}
-                  className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-neutral-800/80 text-white transition-colors hover:bg-red-500 dark:bg-neutral-200/80 dark:text-neutral-800 dark:hover:bg-red-500 dark:hover:text-white"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </button>
-              </div>
-              {renderAddSideImageButton('back')}
-            </>
-          ) : !bean.image && roasterLogo ? (
-            /* 状态: 烘焙商图标作为底图（半透明，提示可替换） */
-            <>
-              <div
-                className="relative h-16 w-16 shrink-0 cursor-pointer overflow-hidden rounded bg-neutral-200/40 dark:bg-neutral-800/60"
-                onClick={() => handleImageSelect('gallery', 'front')}
-                title="点击替换为自定义图片"
-              >
-                <Image
-                  src={roasterLogo}
-                  alt="烘焙商图标"
-                  className="object-cover opacity-40"
-                  fill
-                  sizes="64px"
-                />
-                {/* 居中的相册图标，始终显示 */}
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <ImageIcon className="h-5 w-5 text-neutral-400 dark:text-neutral-500" />
-                </div>
-              </div>
-              {bean.backImage ? (
-                /* 有背面图 */
-                <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded bg-neutral-200/40 dark:bg-neutral-800/60">
-                  <Image
-                    src={bean.backImage}
-                    alt="咖啡豆背面"
-                    className="object-cover"
-                    fill
-                    sizes="64px"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onBeanChange('backImage')('')}
-                    className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-neutral-800/80 text-white transition-colors hover:bg-red-500 dark:bg-neutral-200/80 dark:text-neutral-800 dark:hover:bg-red-500 dark:hover:text-white"
-                  >
-                    <X className="h-2.5 w-2.5" />
-                  </button>
-                </div>
-              ) : (
-                /* 无背面图，显示添加按钮 */
-                renderAddSideImageButton('back')
-              )}
-            </>
-          ) : !bean.image && bean.backImage ? (
-            /* 状态: 无正面图 + 有用户背面图 */
-            <>
-              {renderAddSideImageButton('front')}
-              <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded bg-neutral-200/40 dark:bg-neutral-800/60">
-                <Image
-                  src={bean.backImage}
-                  alt="咖啡豆背面"
-                  className="object-cover"
-                  fill
-                  sizes="64px"
-                />
-                <button
-                  type="button"
-                  onClick={() => onBeanChange('backImage')('')}
-                  className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-neutral-800/80 text-white transition-colors hover:bg-red-500 dark:bg-neutral-200/80 dark:text-neutral-800 dark:hover:bg-red-500 dark:hover:text-white"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </button>
-              </div>
-            </>
+            </button>
+          ) : bean.backImage ? (
+            renderAddSideImageButton('front')
           ) : (
-            /* 状态: 无任何图片 → 拍照 + 相册 */
             <>
               <button
                 type="button"
-                onClick={() => handleImageSelect('camera', 'front')}
+                onClick={() => actions.selectImage('camera', 'front')}
                 className="flex h-16 w-16 shrink-0 items-center justify-center rounded bg-neutral-200/40 transition-colors hover:bg-neutral-200/60 dark:bg-neutral-800/60 dark:hover:bg-neutral-800/80"
                 title="拍照"
               >
@@ -420,7 +312,7 @@ const BasicInfo: React.FC<BasicInfoProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => handleImageSelect('gallery', 'front')}
+                onClick={() => actions.selectImage('gallery', 'front')}
                 className="flex h-16 w-16 shrink-0 items-center justify-center rounded bg-neutral-200/40 transition-colors hover:bg-neutral-200/60 dark:bg-neutral-800/60 dark:hover:bg-neutral-800/80"
                 title="从相册选择"
               >
@@ -429,27 +321,17 @@ const BasicInfo: React.FC<BasicInfoProps> = ({
             </>
           )}
 
-          {/* 识别图片（如果有且无自定义正面图） - 点击使用此图片作为正面 */}
+          {bean.backImage
+            ? renderPhoto('backImage', bean.backImage)
+            : (bean.image || roasterLogo) && renderAddSideImageButton('back')}
+
           {recognitionImage && !bean.image && (
-            <button
-              type="button"
-              onClick={() => onBeanChange('image')(recognitionImage)}
-              className="group relative h-16 w-16 shrink-0 overflow-hidden rounded bg-neutral-200/40 transition-colors dark:bg-neutral-800/60"
-              title="使用识别图片作为正面"
-            >
-              <Image
-                src={recognitionImage}
-                alt="识别图片"
-                className="object-cover"
-                fill
-                sizes="64px"
-              />
-              <div className="absolute inset-0 flex items-center justify-center bg-black/30 transition-colors group-hover:bg-black/40">
-                <Plus className="h-6 w-6 text-white drop-shadow-md" />
-              </div>
-            </button>
+            <RecognitionImageButton
+              recognitionImage={recognitionImage}
+              onSelect={onBeanChange('image')}
+            />
           )}
-        </div>
+        </fieldset>
       </div>
 
       {/* 烘焙商/生豆商和咖啡豆名称 */}
@@ -549,7 +431,10 @@ const BasicInfo: React.FC<BasicInfoProps> = ({
                 placeholder={isInRoastingMode ? '生豆量' : '总量'}
                 className="w-full border-b border-neutral-300 bg-transparent py-2 text-center outline-none dark:border-neutral-700"
                 onBlur={() => {
-                  onBeanChange('capacity')(capacityValue);
+                  setEditingCapacity(null);
+                  if (capacityValue !== amountInputValue(bean.capacity)) {
+                    onBeanChange('capacity')(capacityValue);
+                  }
 
                   // 烘焙模式下，如果已有剩余量，计算脱水率和烘焙度
                   if (isInRoastingMode && remainingValue) {

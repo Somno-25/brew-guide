@@ -20,7 +20,8 @@ export type SyncCallback = (
   table: RealtimeSyncTable,
   action: 'create' | 'update' | 'delete',
   recordId: string,
-  data?: Record<string, unknown>
+  data?: Record<string, unknown>,
+  queued?: boolean
 ) => void;
 
 /**
@@ -48,7 +49,7 @@ export class LocalChangeListener {
 
     // 咖啡豆变更
     const handleBeanChange = (e: CustomEvent) => {
-      const { action, beanId, bean, source } = e.detail;
+      const { action, beanId, bean, source, queued } = e.detail;
       if (source === 'remote') return;
 
       // 只有非删除操作才需要数据对象
@@ -61,12 +62,12 @@ export class LocalChangeListener {
       }
 
       const normalizedAction = action === 'add' ? 'create' : action;
-      onSync(SYNC_TABLES.COFFEE_BEANS, normalizedAction, id, bean);
+      onSync(SYNC_TABLES.COFFEE_BEANS, normalizedAction, id, bean, queued);
     };
 
     // 冲煮记录变更
     const handleNoteChange = (e: CustomEvent) => {
-      const { action, noteId, note, source } = e.detail;
+      const { action, noteId, note, source, queued } = e.detail;
       if (source === 'remote') return;
 
       // 只有非删除操作才需要数据对象
@@ -79,7 +80,7 @@ export class LocalChangeListener {
       }
 
       const normalizedAction = action === 'add' ? 'create' : action;
-      onSync(SYNC_TABLES.BREWING_NOTES, normalizedAction, id, note);
+      onSync(SYNC_TABLES.BREWING_NOTES, normalizedAction, id, note, queued);
     };
 
     // 器具变更
@@ -97,12 +98,17 @@ export class LocalChangeListener {
       }
 
       const normalizedAction = action === 'add' ? 'create' : action;
-      onSync(SYNC_TABLES.CUSTOM_EQUIPMENTS, normalizedAction, id, equipment);
+      onSync(
+        SYNC_TABLES.CUSTOM_EQUIPMENTS,
+        normalizedAction,
+        id,
+        equipment,
+        e.detail.queued
+      );
     };
 
     // 方案变更
     // custom_methods 表结构特殊：{ equipmentId, methods[] }
-    // 只有当 methods 数组为空且 action 为 delete 时，才是真正删除
     const handleMethodChange = (e: CustomEvent) => {
       const { action, equipmentId, methods, source } = e.detail;
       if (source === 'remote') return;
@@ -113,13 +119,13 @@ export class LocalChangeListener {
 
       const methodsArray = (methods || []) as Method[];
       const data = { equipmentId, methods: methodsArray };
-      const isRealDelete = action === 'delete' && methodsArray.length === 0;
 
       onSync(
         SYNC_TABLES.CUSTOM_METHODS,
-        isRealDelete ? 'delete' : 'update',
+        action === 'delete' ? 'delete' : 'update',
         equipmentId,
-        data
+        data,
+        e.detail.queued
       );
     };
 

@@ -30,6 +30,11 @@ import {
 import { initCapacitor } from '@/lib/app/capacitor';
 // 只导入需要的类型
 import type { CoffeeBean } from '@/types/app';
+import type {
+  BeanRecognition,
+  CoffeeBeanFormInput,
+} from '@/components/coffee-bean/Form/types';
+import type { BeanImportOptions } from '@/components/common/modals/BeanImportModal';
 import {
   useBrewingState,
   MainTabType,
@@ -107,11 +112,14 @@ import BrewingNoteFormModal from '@/components/notes/Form/BrewingNoteFormModal';
 import CoffeeBeans from '@/components/coffee-bean/List';
 import { useCoffeeBeanStore } from '@/lib/stores/coffeeBeanStore';
 import { useBrewingNoteStore } from '@/lib/stores/brewingNoteStore';
+import { useCustomEquipmentStore } from '@/lib/stores/customEquipmentStore';
+import { useCustomMethodStore } from '@/lib/stores/customMethodStore';
 import {
-  saveCustomEquipment,
-  deleteCustomEquipment,
-  useCustomEquipmentStore,
-} from '@/lib/stores/customEquipmentStore';
+  isPresetId,
+  type EquipmentSave,
+  type EquipmentDraft,
+  type EquipmentEditor,
+} from '@/lib/equipment/catalog';
 import { useDataLayer } from '@/providers/DataLayerProvider';
 import LegacyDataNoticeDrawer from '@/components/common/modals/LegacyDataNoticeDrawer';
 import { showToast } from '@/components/common/feedback/LightToast';
@@ -130,7 +138,6 @@ import {
   BackupReminderType,
 } from '@/lib/utils/backupReminderUtils';
 import type { BeanReadyReminderItem } from '@/lib/utils/beanReadyReminderUtils';
-import { getEquipmentById } from '@/lib/utils/equipmentUtils';
 import {
   IOS_TRANSITION_CONFIG,
   getParentPageStyle,
@@ -536,23 +543,19 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
   const [editingBeanState, setEditingBeanState] = useState<'green' | 'roasted'>(
     'roasted'
   );
-  const [editingBean, setEditingBean] = useState<ExtendedCoffeeBean | null>(
+  const [editingBean, setEditingBean] = useState<CoffeeBeanFormInput | null>(
     null
   );
   const [showImportBeanForm, setShowImportBeanForm] = useState(false);
   const [importingBeanState, setImportingBeanState] = useState<
     'green' | 'roasted'
   >('roasted');
-  // 识别时使用的原始图片 base64（用于在表单中显示）
-  const [recognitionImage, setRecognitionImage] = useState<string | null>(null);
-  const [recognitionImageBeanId, setRecognitionImageBeanId] = useState<
-    string | null
-  >(null);
+  const [recognition, setRecognition] = useState<BeanRecognition | null>(null);
 
   // 咖啡豆详情状态
   const [beanDetailOpen, setBeanDetailOpen] = useState(false);
   const [beanDetailData, setBeanDetailData] =
-    useState<ExtendedCoffeeBean | null>(null);
+    useState<CoffeeBeanFormInput | null>(null);
   // 沉浸式添加模式状态
   const [beanDetailAddMode, setBeanDetailAddMode] = useState(false);
   const [beanDetailEditMode, setBeanDetailEditMode] = useState(false);
@@ -786,11 +789,12 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
     showComplete,
     setShowComplete,
     methodType,
+    customMethodsOnly,
     setMethodType,
     countdownTime,
     setCountdownTime,
     customMethods,
-    setCustomMethods,
+    customEquipments,
     selectedCoffeeBean,
     selectedCoffeeBeanData,
     selectedCoffeeBeanCreatedFromSearch,
@@ -998,20 +1002,8 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
     [executeHideMethod]
   );
 
-  const customEquipments = useCustomEquipmentStore(state => state.equipments);
-  const loadEquipments = useCustomEquipmentStore(state => state.loadEquipments);
-  const refreshEquipments = useCustomEquipmentStore(
-    state => state.refreshEquipments
-  );
-  const [showEquipmentForm, setShowEquipmentForm] = useState(false);
-  const [editingEquipment, setEditingEquipment] = useState<
-    CustomEquipment | undefined
-  >(undefined);
-  // 用于导入器具后回填数据到添加器具表单
-  const [pendingImportEquipment, setPendingImportEquipment] = useState<{
-    equipment: CustomEquipment;
-    methods?: Method[];
-  } | null>(null);
+  const [equipmentEditor, setEquipmentEditor] =
+    useState<EquipmentEditor | null>(null);
   const [showEquipmentManagement, setShowEquipmentManagement] = useState(false);
   const [showLegacyDataNotice, setShowLegacyDataNotice] = useState(false);
   const [hasLegacyDataNotice, setHasLegacyDataNotice] = useState(false);
@@ -1191,44 +1183,27 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
     prevMainTabRef,
   ]);
 
-  // 加载自定义器具
+  // Startup initializes both stores. Bulk imports and resets write outside them.
   useEffect(() => {
-    void loadEquipments().catch(error => {
-      if (process.env.NODE_ENV === 'development') {
-        console.error('加载自定义器具失败:', error);
-      }
-    });
-
-    const handleEquipmentUpdate = () => {
-      void refreshEquipments().catch(error => {
-        if (process.env.NODE_ENV === 'development') {
-          console.error('刷新自定义器具失败:', error);
-        }
-      });
+    const refreshEquipment = () => {
+      void useCustomEquipmentStore
+        .getState()
+        .refreshEquipments()
+        .catch(console.error);
     };
-
-    const handleStorageChange = (e: Event) => {
-      const customEvent = e as CustomEvent;
-      if (
-        customEvent.detail?.key === 'allData' ||
-        customEvent.detail?.key === 'customEquipments'
-      ) {
-        loadEquipments();
-      }
+    const refreshMethods = () => {
+      void useCustomMethodStore
+        .getState()
+        .refreshMethods()
+        .catch(console.error);
     };
-
-    // 器具 Store 是 UI 的唯一数据源；外部批量导入/重置时重新读取持久化数据。
-    window.addEventListener('customEquipmentUpdate', handleEquipmentUpdate);
-    window.addEventListener('storage:changed', handleStorageChange);
-
+    window.addEventListener('customEquipmentUpdate', refreshEquipment);
+    window.addEventListener('customMethodUpdate', refreshMethods);
     return () => {
-      window.removeEventListener(
-        'customEquipmentUpdate',
-        handleEquipmentUpdate
-      );
-      window.removeEventListener('storage:changed', handleStorageChange);
+      window.removeEventListener('customEquipmentUpdate', refreshEquipment);
+      window.removeEventListener('customMethodUpdate', refreshMethods);
     };
-  }, [loadEquipments, refreshEquipments]);
+  }, []);
 
   const contentHooks = useBrewingContent({
     selectedEquipment,
@@ -1903,26 +1878,6 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
     brewingStartStep,
   ]);
 
-  const handleMethodTypeChange = useCallback(
-    (type: 'common' | 'custom') => {
-      const customEquipment = customEquipments.find(
-        e => e.id === selectedEquipment || e.name === selectedEquipment
-      );
-
-      if (
-        customEquipment &&
-        customEquipment.animationType === 'custom' &&
-        type === 'common'
-      ) {
-        // 自定义预设器具仅支持自定义方案
-        return;
-      }
-
-      setMethodType(type);
-    },
-    [customEquipments, selectedEquipment, setMethodType]
-  );
-
   const [isCoffeeBrewed, setIsCoffeeBrewed] = useState(showComplete);
   const completionNoteIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -2254,31 +2209,7 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
         setIsCoffeeBrewed(false);
       }
 
-      // 确保有有效的设备选择
-      if (!selectedEquipment || selectedEquipment.trim() === '') {
-        console.error('尝试选择方法但没有有效的设备选择:', {
-          selectedEquipment,
-          index,
-          methodType,
-        });
-        // 尝试从缓存恢复设备选择
-        const { getSelectedEquipmentPreference } =
-          await import('@/lib/hooks/useBrewingState');
-        const cachedEquipment = getSelectedEquipmentPreference();
-        if (cachedEquipment) {
-          console.warn('从缓存恢复设备选择:', cachedEquipment);
-          // 直接使用handleEquipmentSelect来恢复状态
-          handleEquipmentSelect(cachedEquipment);
-          // 延迟执行方法选择，等待设备状态更新
-          setTimeout(() => {
-            handleMethodSelectWrapper(index, step);
-          }, 100);
-          return;
-        } else {
-          console.error('无法恢复设备选择，缓存中也没有设备信息');
-          return;
-        }
-      }
+      if (!selectedEquipment) return;
 
       // 确定使用哪种方法类型：
       // 1. 优先使用step中明确指定的方法类型（使用类型断言访问explicitMethodType）
@@ -2302,7 +2233,6 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
       setIsCoffeeBrewed,
       selectedEquipment,
       methodType,
-      handleEquipmentSelect,
     ]
   );
 
@@ -2371,10 +2301,9 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
 
   const handleImportBean = async (
     jsonData: string,
-    options?: { recognitionImage?: string }
+    options?: BeanImportOptions
   ) => {
     try {
-      // 尝试从文本中提取数据
       const [{ extractJsonFromText }, { normalizeRecognizedBeanPayload }] =
         await Promise.all([
           import('@/lib/utils/jsonUtils'),
@@ -2389,7 +2318,6 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
         throw new Error('无法从输入中提取有效数据');
       }
 
-      // 检查是否是咖啡豆数据类型，通过类型守卫确保安全访问属性
       // 只要求有name字段，其他字段都是可选的
       const isCoffeeBean = (data: unknown): data is CoffeeBean =>
         data !== null &&
@@ -2398,11 +2326,9 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
         typeof (data as Record<string, unknown>).name === 'string' &&
         ((data as Record<string, unknown>).name as string).trim() !== '';
 
-      // 检查是否是咖啡豆数组
       const isCoffeeBeanArray = (data: unknown): data is CoffeeBean[] =>
         Array.isArray(data) && data.length > 0 && data.every(isCoffeeBean);
 
-      // 确保提取的数据是咖啡豆或咖啡豆数组
       if (!isCoffeeBean(extractedData) && !isCoffeeBeanArray(extractedData)) {
         throw new Error('导入的数据不是有效的咖啡豆信息（缺少咖啡豆名称）');
       }
@@ -2413,174 +2339,156 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
 
       let importCount = 0;
       let lastImportedBean: ExtendedCoffeeBean | null = null;
-      const pendingRecognitionImage = options?.recognitionImage || null;
 
-      try {
-        for (const beanData of beansToImport) {
-          const importedBeanState =
-            beanData.beanState === 'green' || beanData.beanState === 'roasted'
-              ? beanData.beanState
-              : importingBeanState;
-          // 将导入的咖啡豆转换为ExtendedCoffeeBean类型
-          // 构建基础对象，只包含必填字段和确实有值的字段
-          const bean: Omit<ExtendedCoffeeBean, 'id' | 'timestamp'> = {
-            name: beanData.name, // 必填字段
-            // 为了满足TypeScript类型要求，需要设置所有必需字段的默认值
-            // 但在实际导入时，我们会过滤掉空值，保持数据严谨
-            roastLevel:
-              (beanData.roastLevel && beanData.roastLevel.trim()) || '',
-            capacity:
-              (beanData.capacity && beanData.capacity.toString().trim()) || '',
-            remaining: '',
-            price: (beanData.price && beanData.price.toString().trim()) || '',
-            // 生豆模式下，将roastDate作为purchaseDate处理
-            roastDate:
-              importedBeanState === 'green'
-                ? ''
-                : (beanData.roastDate && beanData.roastDate.trim()) || '',
-            // 生豆模式下，使用roastDate作为purchaseDate（因为AI识别返回的是roastDate字段）
-            ...(importedBeanState === 'green' &&
-            beanData.roastDate &&
-            beanData.roastDate.trim()
-              ? { purchaseDate: beanData.roastDate.trim() }
-              : {}),
-            flavor:
-              Array.isArray(beanData.flavor) && beanData.flavor.length > 0
-                ? beanData.flavor.filter(f => f && f.trim())
-                : [],
-            notes: (beanData.notes && beanData.notes.trim()) || '',
-          };
+      for (const beanData of beansToImport) {
+        const importedBeanState =
+          beanData.beanState === 'green' || beanData.beanState === 'roasted'
+            ? beanData.beanState
+            : importingBeanState;
+        const bean: Omit<ExtendedCoffeeBean, 'id' | 'timestamp'> = {
+          name: beanData.name,
+          roastLevel: (beanData.roastLevel && beanData.roastLevel.trim()) || '',
+          capacity:
+            (beanData.capacity && beanData.capacity.toString().trim()) || '',
+          remaining: '',
+          price: (beanData.price && beanData.price.toString().trim()) || '',
+          roastDate:
+            importedBeanState === 'green'
+              ? ''
+              : (beanData.roastDate && beanData.roastDate.trim()) || '',
+          // 生豆模式下，使用roastDate作为purchaseDate（因为AI识别返回的是roastDate字段）
+          ...(importedBeanState === 'green' &&
+          beanData.roastDate &&
+          beanData.roastDate.trim()
+            ? { purchaseDate: beanData.roastDate.trim() }
+            : {}),
+          flavor:
+            Array.isArray(beanData.flavor) && beanData.flavor.length > 0
+              ? beanData.flavor.filter(f => f && f.trim())
+              : [],
+          notes: (beanData.notes && beanData.notes.trim()) || '',
+        };
 
-          // 特殊处理剩余量：优先使用remaining，如果没有但有capacity，则设置为capacity
-          if (beanData.remaining && beanData.remaining.toString().trim()) {
-            bean.remaining = beanData.remaining.toString().trim();
-          } else if (bean.capacity) {
-            bean.remaining = bean.capacity;
-          }
-
-          // 设置 beanState（根据当前导入模式）
-          bean.beanState = importedBeanState;
-
-          // 只在字段存在时才设置其他可选字段
-          if (beanData.roaster !== undefined) bean.roaster = beanData.roaster;
-          if (beanData.startDay !== undefined)
-            bean.startDay = beanData.startDay;
-          if (beanData.endDay !== undefined) bean.endDay = beanData.endDay;
-          if (beanData.image !== undefined) bean.image = beanData.image;
-          if (beanData.backImage !== undefined)
-            bean.backImage = beanData.backImage;
-          if (beanData.brand !== undefined) bean.brand = beanData.brand;
-          if (beanData.purchaseDate !== undefined)
-            bean.purchaseDate = beanData.purchaseDate;
-          if (beanData.beanType !== undefined)
-            bean.beanType = beanData.beanType;
-          if (beanData.overallRating !== undefined)
-            bean.overallRating = beanData.overallRating;
-          if (beanData.ratingNotes !== undefined)
-            bean.ratingNotes = beanData.ratingNotes;
-          if (beanData.isFrozen !== undefined)
-            bean.isFrozen = beanData.isFrozen;
-          if (beanData.isInTransit !== undefined)
-            bean.isInTransit = beanData.isInTransit;
-
-          // 验证必要的字段（只有名称是必填的）
-          if (!bean.name || bean.name.trim() === '') {
-            // 导入数据缺少咖啡豆名称，跳过
-            continue;
-          }
-
-          // 处理拼配成分
-          const beanBlendComponents = (
-            beanData as unknown as Record<string, unknown>
-          ).blendComponents;
-          if (beanBlendComponents && Array.isArray(beanBlendComponents)) {
-            // 验证拼配成分的格式是否正确
-            const validComponents = beanBlendComponents.filter(
-              (comp: unknown) =>
-                comp &&
-                typeof comp === 'object' &&
-                comp !== null &&
-                BEAN_COMPONENT_TEXT_FIELD_IDS.some(field => field in comp)
-            );
-
-            if (validComponents.length > 0) {
-              bean.blendComponents = validComponents.map((comp: unknown) => {
-                const component = comp as Record<string, unknown>;
-                const nextComponent: BlendComponent = {
-                  // 只在明确有百分比时才设置百分比值，否则保持为undefined
-                  ...(component.percentage !== undefined
-                    ? {
-                        percentage:
-                          typeof component.percentage === 'string'
-                            ? parseInt(component.percentage, 10)
-                            : typeof component.percentage === 'number'
-                              ? component.percentage
-                              : undefined,
-                      }
-                    : {}),
-                };
-                BEAN_COMPONENT_TEXT_FIELD_IDS.forEach(field => {
-                  if (component[field] !== undefined) {
-                    nextComponent[field] = normalizeBeanComponentFieldValue(
-                      field,
-                      component[field]
-                    );
-                  }
-                });
-                return nextComponent;
-              });
-            }
-          } else {
-            // 检查是否有旧格式的字段，如果有则转换为新格式
-            const beanDataRecord = beanData as unknown as Record<
-              string,
-              unknown
-            >;
-            const legacyOrigin = beanDataRecord.origin as string;
-            const legacyCountry = beanDataRecord.country as string;
-            const legacyRegion = beanDataRecord.region as string;
-            const legacyEstate = beanDataRecord.estate as string;
-            const legacyProcessingStation =
-              beanDataRecord.processingStation as string;
-            const legacyAltitude = beanDataRecord.altitude as string;
-            const legacyProcess = beanDataRecord.process as string;
-            const legacyBatch = beanDataRecord.batch as string;
-            const legacyVariety = beanDataRecord.variety as string;
-
-            if (
-              BEAN_COMPONENT_TEXT_FIELD_IDS.some(field => beanDataRecord[field])
-            ) {
-              bean.blendComponents = [
-                {
-                  percentage: 100,
-                  origin: legacyOrigin || '',
-                  country: legacyCountry || '',
-                  region: legacyRegion || '',
-                  estate: legacyEstate || '',
-                  processingStation: legacyProcessingStation || '',
-                  altitude: legacyAltitude || '',
-                  process: legacyProcess || '',
-                  batch: legacyBatch || '',
-                  variety: legacyVariety || '',
-                },
-              ];
-            }
-          }
-
-          // beanType字段保持可选，不强制设置默认值
-
-          // 添加到数据库
-          const normalizedBean = normalizeCoffeeBeanForFieldConfig(
-            bean,
-            settings
-          );
-          const newBean =
-            await addBeanWithInitialCapacityAdjustmentRecord(normalizedBean);
-          lastImportedBean = newBean;
-          importCount++;
+        if (beanData.remaining && beanData.remaining.toString().trim()) {
+          bean.remaining = beanData.remaining.toString().trim();
+        } else if (bean.capacity) {
+          bean.remaining = bean.capacity;
         }
-      } finally {
-        // 批量操作完成
+
+        bean.beanState = importedBeanState;
+
+        if (beanData.roaster !== undefined) bean.roaster = beanData.roaster;
+        if (beanData.startDay !== undefined) bean.startDay = beanData.startDay;
+        if (beanData.endDay !== undefined) bean.endDay = beanData.endDay;
+        if (beanData.image !== undefined) bean.image = beanData.image;
+        if (beanData.backImage !== undefined)
+          bean.backImage = beanData.backImage;
+        if (beanData.brand !== undefined) bean.brand = beanData.brand;
+        if (beanData.purchaseDate !== undefined)
+          bean.purchaseDate = beanData.purchaseDate;
+        if (beanData.beanType !== undefined) bean.beanType = beanData.beanType;
+        if (beanData.overallRating !== undefined)
+          bean.overallRating = beanData.overallRating;
+        if (beanData.ratingNotes !== undefined)
+          bean.ratingNotes = beanData.ratingNotes;
+        if (beanData.isFrozen !== undefined) bean.isFrozen = beanData.isFrozen;
+        if (beanData.isInTransit !== undefined)
+          bean.isInTransit = beanData.isInTransit;
+
+        if (!bean.name || bean.name.trim() === '') {
+          continue;
+        }
+
+        const beanBlendComponents = (
+          beanData as unknown as Record<string, unknown>
+        ).blendComponents;
+        if (beanBlendComponents && Array.isArray(beanBlendComponents)) {
+          const validComponents = beanBlendComponents.filter(
+            (comp: unknown) =>
+              comp &&
+              typeof comp === 'object' &&
+              comp !== null &&
+              BEAN_COMPONENT_TEXT_FIELD_IDS.some(field => field in comp)
+          );
+
+          if (validComponents.length > 0) {
+            bean.blendComponents = validComponents.map((comp: unknown) => {
+              const component = comp as Record<string, unknown>;
+              const nextComponent: BlendComponent = {
+                ...(component.percentage !== undefined
+                  ? {
+                      percentage:
+                        typeof component.percentage === 'string'
+                          ? parseInt(component.percentage, 10)
+                          : typeof component.percentage === 'number'
+                            ? component.percentage
+                            : undefined,
+                    }
+                  : {}),
+              };
+              BEAN_COMPONENT_TEXT_FIELD_IDS.forEach(field => {
+                if (component[field] !== undefined) {
+                  nextComponent[field] = normalizeBeanComponentFieldValue(
+                    field,
+                    component[field]
+                  );
+                }
+              });
+              return nextComponent;
+            });
+          }
+        } else {
+          // 检查是否有旧格式的字段，如果有则转换为新格式
+          const beanDataRecord = beanData as unknown as Record<string, unknown>;
+          const legacyOrigin = beanDataRecord.origin as string;
+          const legacyCountry = beanDataRecord.country as string;
+          const legacyRegion = beanDataRecord.region as string;
+          const legacyEstate = beanDataRecord.estate as string;
+          const legacyProcessingStation =
+            beanDataRecord.processingStation as string;
+          const legacyAltitude = beanDataRecord.altitude as string;
+          const legacyProcess = beanDataRecord.process as string;
+          const legacyBatch = beanDataRecord.batch as string;
+          const legacyVariety = beanDataRecord.variety as string;
+
+          if (
+            BEAN_COMPONENT_TEXT_FIELD_IDS.some(field => beanDataRecord[field])
+          ) {
+            bean.blendComponents = [
+              {
+                percentage: 100,
+                origin: legacyOrigin || '',
+                country: legacyCountry || '',
+                region: legacyRegion || '',
+                estate: legacyEstate || '',
+                processingStation: legacyProcessingStation || '',
+                altitude: legacyAltitude || '',
+                process: legacyProcess || '',
+                batch: legacyBatch || '',
+                variety: legacyVariety || '',
+              },
+            ];
+          }
+        }
+
+        const normalizedBean = normalizeCoffeeBeanForFieldConfig(
+          bean,
+          settings
+        );
+        if (options?.reviewBeforeSave && beansToImport.length === 1) {
+          setShowImportBeanForm(false);
+          await modalHistory.close('bean-import');
+          handleMainTabClick('咖啡豆');
+          const prefill = { beanType: 'filter' as const, ...normalizedBean };
+          setRecognition({ bean: prefill, image: options.recognitionImage });
+          handleBeanForm(prefill, importedBeanState);
+          return;
+        }
+
+        const newBean =
+          await addBeanWithInitialCapacityAdjustmentRecord(normalizedBean);
+        lastImportedBean = newBean;
+        importCount++;
       }
 
       if (importCount === 0) {
@@ -2603,20 +2511,18 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
       handleMainTabClick('咖啡豆');
 
       if (importCount === 1 && lastImportedBean) {
-        setRecognitionImage(pendingRecognitionImage);
-        setRecognitionImageBeanId(
-          pendingRecognitionImage ? lastImportedBean.id : null
-        );
+        if (options?.recognitionImage) {
+          setRecognition({
+            bean: lastImportedBean,
+            image: options.recognitionImage,
+          });
+        }
         setTimeout(() => {
           setEditingBean(lastImportedBean);
           setShowBeanForm(true);
         }, 300);
-      } else {
-        setRecognitionImage(null);
-        setRecognitionImageBeanId(null);
       }
     } catch (error) {
-      // 导入失败
       alert(
         '导入失败: ' +
           (error instanceof Error ? error.message : '请检查数据格式')
@@ -2625,7 +2531,7 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
   };
 
   const handleBeanForm = (
-    bean: ExtendedCoffeeBean | null = null,
+    bean: CoffeeBeanFormInput | null = null,
     beanState?: 'green' | 'roasted'
   ) => {
     if (settings.immersiveAdd) {
@@ -2633,16 +2539,10 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
       setEditingBean(null);
       setEditingBeanState(beanState || bean?.beanState || 'roasted');
 
-      if (bean) {
-        setBeanDetailData(bean);
-        setBeanDetailAddMode(false);
-        setBeanDetailEditMode(true);
-      } else {
-        setBeanDetailData(null);
-        setBeanDetailAddBeanState(beanState || 'roasted');
-        setBeanDetailAddMode(true);
-        setBeanDetailEditMode(false);
-      }
+      setBeanDetailData(bean);
+      setBeanDetailAddBeanState(beanState || 'roasted');
+      setBeanDetailAddMode(!bean?.id);
+      setBeanDetailEditMode(!!bean?.id);
 
       startContentDetailTransition(() => {
         setBeanDetailOpen(true);
@@ -2664,7 +2564,7 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
       if (settings.immersiveAdd) {
         setShowBeanForm(false);
         setEditingBean(null);
-        setBeanDetailData(newBeanData as ExtendedCoffeeBean);
+        setBeanDetailData(newBeanData);
         setBeanDetailAddMode(true);
         setBeanDetailEditMode(false);
         setBeanDetailOpen(true);
@@ -2673,7 +2573,7 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
 
       await modalHistory.close('bean-detail');
       setBeanDetailOpen(false);
-      setEditingBean(newBeanData as ExtendedCoffeeBean);
+      setEditingBean(newBeanData);
       setShowBeanForm(true);
     } catch (error) {
       console.error('续购失败:', error);
@@ -2825,8 +2725,7 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
 
       setShowBeanForm(false);
       setEditingBean(null);
-      setRecognitionImage(null);
-      setRecognitionImageBeanId(null);
+      setRecognition(null);
 
       window.dispatchEvent(
         new CustomEvent('coffeeBeanDataChanged', {
@@ -2863,31 +2762,10 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
       await addBeanWithInitialCapacityAdjustmentRecord(bean);
       handleBeanListChange();
       setBeanDetailAddMode(false);
+      setRecognition(null);
       setSupportAfterAdd('咖啡豆');
     },
     [handleBeanListChange]
-  );
-
-  const handleEquipmentSelectWithName = useCallback(
-    (equipmentIdOrName: string) => {
-      // 使用统一工具函数获取器具信息
-      const equipment = getEquipmentById(equipmentIdOrName, customEquipments);
-      const equipmentId = equipment?.id || equipmentIdOrName;
-      const isCustomPresetEquipment =
-        equipment &&
-        'animationType' in equipment &&
-        equipment.animationType === 'custom';
-
-      if (isCustomPresetEquipment) {
-        setMethodType('custom');
-        // 检测到自定义预设器具，已自动切换到自定义方案模式
-      }
-
-      handleEquipmentSelect(equipmentId);
-
-      // 设备选择完成
-    },
-    [handleEquipmentSelect, customEquipments, setMethodType]
   );
 
   useEffect(() => {
@@ -2938,17 +2816,6 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
       await loadSettingsFromStore();
     } catch (error) {
       console.error('[page] handleDataChange: 加载设置失败', error);
-    }
-
-    try {
-      const methods = await import('@/lib/stores/customMethodStore').then(
-        ({ loadCustomMethods }) => {
-          return loadCustomMethods();
-        }
-      );
-      setCustomMethods(methods);
-    } catch {
-      // 静默处理错误
     }
 
     setSelectedMethod(null);
@@ -3026,7 +2893,7 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
     const handleEquipmentSelection = (e: CustomEvent) => {
       const { equipmentName } = e.detail;
       if (equipmentName) {
-        handleEquipmentSelectWithName(equipmentName);
+        handleEquipmentSelect(equipmentName);
       }
     };
 
@@ -3049,7 +2916,7 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
     // 方案类型切换
     const handleMethodTypeEvent = (e: CustomEvent) => {
       if (e.detail) {
-        handleMethodTypeChange(e.detail);
+        setMethodType(e.detail);
       }
     };
 
@@ -3108,14 +2975,14 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
   }, [
     navigateToStep,
     handleCoffeeBeanSelect,
-    handleEquipmentSelectWithName,
+    handleEquipmentSelect,
     methodType,
     selectedEquipment,
     customMethods,
     customEquipments,
     handleMethodSelectWrapper,
     setActiveMainTab,
-    handleMethodTypeChange,
+    setMethodType,
   ]);
 
   // 冲煮页面历史栈管理 - 使用统一的多步骤历史栈系统
@@ -3394,43 +3261,18 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
     };
   }, [supportAfterAdd]);
 
-  const handleSaveEquipment = async (
-    equipment: CustomEquipment,
-    methods?: Method[]
-  ) => {
-    try {
-      const presetEquipment = equipmentList.find(
-        preset => preset.id === equipment.id
-      );
-
-      if (presetEquipment) {
-        const nextName = equipment.name.trim();
-        const currentSettings = useSettingsStore.getState().settings;
-        const equipmentNameOverrides = {
-          ...(currentSettings.equipmentNameOverrides || {}),
-        };
-
-        if (!nextName || nextName === presetEquipment.name) {
-          delete equipmentNameOverrides[presetEquipment.id];
-        } else {
-          equipmentNameOverrides[presetEquipment.id] = nextName;
-        }
-
-        await useSettingsStore.getState().updateSettings({
-          equipmentNameOverrides,
-        });
-        return;
-      }
-
-      await saveCustomEquipment(equipment, methods);
-
-      // 不再在这里自动关闭表单，让模态框通过历史栈管理自己控制
-      // setShowEquipmentForm(false);
-      // setEditingEquipment(undefined);
-    } catch (_error) {
-      // 保存器具失败
-      alert('保存器具失败，请重试');
+  const handleSaveEquipment = async (command: EquipmentSave) => {
+    if (command.kind === 'edit' && isPresetId(command.original.id)) {
+      await useSettingsStore
+        .getState()
+        .renamePresetEquipment(
+          command.original.id,
+          command.original.name,
+          command.draft.name
+        );
+      return;
     }
+    await useCustomEquipmentStore.getState().saveEquipment(command);
   };
 
   const handleDeleteEquipment = async (equipment: CustomEquipment) => {
@@ -3439,7 +3281,13 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
       itemType: '器具',
       onConfirm: async () => {
         try {
-          await deleteCustomEquipment(equipment.id);
+          if (
+            !(await useCustomEquipmentStore
+              .getState()
+              .deleteEquipment(equipment.id))
+          ) {
+            alert('删除器具失败，请重试');
+          }
         } catch (error) {
           if (process.env.NODE_ENV === 'development') {
             console.error('删除器具失败:', error);
@@ -3452,19 +3300,9 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
   };
 
   // 器具管理抽屉相关处理函数
-  const handleAddEquipment = () => {
-    setEditingEquipment(undefined);
-    setPendingImportEquipment(null); // 清除待回填数据
-    setShowEquipmentForm(true);
-    // 不再关闭器具管理抽屉，保持层级结构
-  };
-
-  const handleEditEquipment = (equipment: CustomEquipment) => {
-    setEditingEquipment(equipment);
-    setPendingImportEquipment(null); // 清除待回填数据
-    setShowEquipmentForm(true);
-    // 不再关闭器具管理抽屉，保持层级结构
-  };
+  const handleAddEquipment = () => setEquipmentEditor({ kind: 'create' });
+  const handleEditEquipment = (original: CustomEquipment) =>
+    setEquipmentEditor({ kind: 'edit', original });
 
   const handleShareEquipment = async (equipment: CustomEquipment) => {
     try {
@@ -3499,84 +3337,17 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
     }
   };
 
-  useEffect(() => {
-    if (selectedEquipment) {
-      const isCustomPresetEquipment = customEquipments.some(
-        e =>
-          (e.id === selectedEquipment || e.name === selectedEquipment) &&
-          e.animationType === 'custom'
-      );
-
-      if (isCustomPresetEquipment && methodType !== 'custom') {
-        setMethodType('custom');
-        // 设备改变：检测到自定义预设器具，已自动切换到自定义方案模式
-      }
-    }
-  }, [selectedEquipment, customEquipments, methodType, setMethodType]);
-
   // 处理从导入文件回填数据到添加器具表单
   const handleImportEquipmentToForm = (
-    equipment: CustomEquipment,
+    equipment: EquipmentDraft,
     methods?: Method[]
   ) => {
-    // 存储导入的数据，等待回填到表单
-    setPendingImportEquipment({ equipment, methods });
-    // 确保添加器具表单是打开的
-    if (!showEquipmentForm) {
-      setShowEquipmentForm(true);
-    }
+    setEquipmentEditor(current =>
+      current?.kind === 'create'
+        ? { kind: 'import', draft: equipment, methods }
+        : current
+    );
   };
-
-  // 加载自定义方法
-  useEffect(() => {
-    const loadMethods = async () => {
-      try {
-        const methods = await import('@/lib/stores/customMethodStore').then(
-          ({ loadCustomMethods }) => {
-            return loadCustomMethods();
-          }
-        );
-        setCustomMethods(methods);
-      } catch (error) {
-        // Log error in development only
-        if (process.env.NODE_ENV === 'development') {
-          console.error('加载自定义方法失败:', error);
-        }
-      }
-    };
-
-    // 添加自定义方法更新事件监听器
-    const handleMethodUpdate = () => {
-      loadMethods();
-    };
-
-    // 添加数据变更事件监听器
-    const handleStorageChange = (e: Event) => {
-      const customEvent = e as CustomEvent;
-      if (
-        customEvent.detail?.key === 'allData' ||
-        customEvent.detail?.key?.startsWith('customMethods')
-      ) {
-        loadMethods();
-      }
-    };
-
-    loadMethods();
-
-    // 添加事件监听（监听多个事件名以确保兼容）
-    window.addEventListener('customMethodUpdate', handleMethodUpdate);
-    window.addEventListener('customMethodsChanged', handleMethodUpdate);
-    window.addEventListener('customMethodDataChanged', handleMethodUpdate);
-    window.addEventListener('storage:changed', handleStorageChange);
-
-    // 清理事件监听
-    return () => {
-      window.removeEventListener('customMethodUpdate', handleMethodUpdate);
-      window.removeEventListener('customMethodsChanged', handleMethodUpdate);
-      window.removeEventListener('customMethodDataChanged', handleMethodUpdate);
-      window.removeEventListener('storage:changed', handleStorageChange);
-    };
-  }, [setCustomMethods]);
 
   // 添加导航栏替代头部相关状态
   const [alternativeHeaderContent, setAlternativeHeaderContent] =
@@ -3624,6 +3395,7 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
 
     const handleBeanDetailClosing = () => {
       setBeanDetailOpen(false);
+      setRecognition(null);
       // 重置添加模式状态
       setBeanDetailAddMode(false);
       setBeanDetailEditMode(false);
@@ -3717,14 +3489,10 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
     ) => {
       const beanState = event.detail?.beanState || 'roasted';
       setImportingBeanState(beanState);
-      setRecognitionImage(null);
-      setRecognitionImageBeanId(null);
       setShowImportBeanForm(true);
     };
 
     const handleBeanImportClosing = () => {
-      setRecognitionImage(null);
-      setRecognitionImageBeanId(null);
       setShowImportBeanForm(false);
     };
 
@@ -3815,12 +3583,9 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
         onToggleViewDropdown={handleToggleViewDropdown}
         onBeanViewChange={handleBeanViewChange}
         customEquipments={customEquipments}
-        onEquipmentSelect={handleEquipmentSelectWithName}
-        onAddEquipment={() => setShowEquipmentForm(true)}
-        onEditEquipment={equipment => {
-          setEditingEquipment(equipment);
-          setShowEquipmentForm(true);
-        }}
+        onEquipmentSelect={handleEquipmentSelect}
+        onAddEquipment={handleAddEquipment}
+        onEditEquipment={handleEditEquipment}
         onDeleteEquipment={handleDeleteEquipment}
         onShareEquipment={handleShareEquipment}
         onBackClick={requestBrewingBack}
@@ -4059,9 +3824,6 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
                   resetBrewingState={resetBrewingState}
                   customEquipments={customEquipments}
                   expandedStages={expandedStagesRef.current}
-                  setShowEquipmentForm={setShowEquipmentForm}
-                  setEditingEquipment={setEditingEquipment}
-                  handleDeleteEquipment={handleDeleteEquipment}
                 />
               </div>
 
@@ -4117,13 +3879,8 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
                 <MethodTypeSelector
                   methodType={methodType}
                   settings={settings}
-                  onSelectMethodType={handleMethodTypeChange}
-                  hideSelector={customEquipments.some(
-                    e =>
-                      (e.id === selectedEquipment ||
-                        e.name === selectedEquipment) &&
-                      e.animationType === 'custom'
-                  )}
+                  onSelectMethodType={setMethodType}
+                  hideSelector={customMethodsOnly}
                 />
               )}
             </div>
@@ -4247,6 +4004,11 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
                   <BeanDetailModal
                     isOpen={beanDetailOpen}
                     bean={beanDetailData}
+                    recognition={
+                      recognition?.bean === beanDetailData
+                        ? recognition
+                        : undefined
+                    }
                     onClose={() => {
                       setBeanDetailOpen(false);
                       setBeanDetailAddMode(false);
@@ -4753,10 +4515,8 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
         setEditingBean={setEditingBean}
         editingBeanState={editingBeanState}
         setEditingBeanState={setEditingBeanState}
-        recognitionImage={recognitionImage}
-        setRecognitionImage={setRecognitionImage}
-        recognitionImageBeanId={recognitionImageBeanId}
-        setRecognitionImageBeanId={setRecognitionImageBeanId}
+        recognition={recognition}
+        clearRecognition={() => setRecognition(null)}
         handleSaveBean={handleSaveBean}
         handleSaveNewBeanDetail={handleSaveNewBeanDetail}
         handleRepurchaseBean={handleRepurchaseBean}
@@ -4791,12 +4551,12 @@ const PourOverRecipes = ({ initialHasBeans }: { initialHasBeans: boolean }) => {
         onOpenBeanDetailFromRelated={handleOpenBeanDetailFromRelated}
         setNoteDetailData={setNoteDetailData}
         // 器具相关
-        showEquipmentForm={showEquipmentForm}
-        setShowEquipmentForm={setShowEquipmentForm}
-        editingEquipment={editingEquipment}
-        setEditingEquipment={setEditingEquipment}
-        pendingImportEquipment={pendingImportEquipment}
-        setPendingImportEquipment={setPendingImportEquipment}
+        equipmentEditor={equipmentEditor}
+        onCloseEquipmentEditor={() =>
+          setEquipmentEditor(current =>
+            current === equipmentEditor ? null : current
+          )
+        }
         showEquipmentManagement={showEquipmentManagement}
         setShowEquipmentManagement={setShowEquipmentManagement}
         handleSaveEquipment={handleSaveEquipment}

@@ -1,6 +1,11 @@
 'use client';
 
 import React from 'react';
+import type {
+  EquipmentDraft,
+  EquipmentEditor,
+  EquipmentSave,
+} from '@/lib/equipment/catalog';
 import type { ReactNode } from 'react';
 import type { CoffeeBean } from '@/types/app';
 import type { BrewingNote, CustomEquipment, Method } from '@/lib/core/config';
@@ -38,7 +43,13 @@ import type { SettingsSearchTarget } from '@/components/settings/settingsSearch'
 import { modalHistory } from '@/lib/hooks/useModalHistory';
 import CoffeeBeanFormModal from '@/components/coffee-bean/Form/Modal';
 import BeanDetailModal from '@/components/coffee-bean/Detail/BeanDetailModal';
-import ImportModal from '@/components/common/modals/BeanImportModal';
+import ImportModal, {
+  type BeanImportOptions,
+} from '@/components/common/modals/BeanImportModal';
+import type {
+  BeanRecognition,
+  CoffeeBeanFormInput,
+} from '@/components/coffee-bean/Form/types';
 import BrewingNoteEditModal from '@/components/notes/Form/BrewingNoteEditModal';
 import NoteDetailModal from '@/components/notes/Detail/NoteDetailModal';
 import CustomEquipmentFormModal from '@/components/equipment/forms/CustomEquipmentFormModal';
@@ -109,14 +120,12 @@ export interface AppModalsProps {
   // 咖啡豆表单
   showBeanForm: boolean;
   setShowBeanForm: (show: boolean) => void;
-  editingBean: ExtendedCoffeeBean | null;
-  setEditingBean: (bean: ExtendedCoffeeBean | null) => void;
+  editingBean: CoffeeBeanFormInput | null;
+  setEditingBean: (bean: CoffeeBeanFormInput | null) => void;
   editingBeanState: 'green' | 'roasted';
   setEditingBeanState: (state: 'green' | 'roasted') => void;
-  recognitionImage: string | null;
-  setRecognitionImage: (image: string | null) => void;
-  recognitionImageBeanId: string | null;
-  setRecognitionImageBeanId: (id: string | null) => void;
+  recognition: BeanRecognition | null;
+  clearRecognition: () => void;
   handleSaveBean: (
     bean: Omit<ExtendedCoffeeBean, 'id' | 'timestamp'>
   ) => Promise<boolean>;
@@ -130,7 +139,7 @@ export interface AppModalsProps {
   isLargeScreen: boolean;
   beanDetailOpen: boolean;
   setBeanDetailOpen: (open: boolean) => void;
-  beanDetailData: ExtendedCoffeeBean | null;
+  beanDetailData: CoffeeBeanFormInput | null;
   beanDetailAddMode: boolean;
   setBeanDetailAddMode: (mode: boolean) => void;
   beanDetailEditMode: boolean;
@@ -150,7 +159,7 @@ export interface AppModalsProps {
   setShowImportBeanForm: (show: boolean) => void;
   handleImportBean: (
     jsonData: string,
-    options?: { recognitionImage?: string }
+    options?: BeanImportOptions
   ) => Promise<void>;
 
   // 笔记编辑
@@ -183,29 +192,17 @@ export interface AppModalsProps {
   ) => void;
 
   // 器具相关
-  showEquipmentForm: boolean;
-  setShowEquipmentForm: (show: boolean) => void;
-  editingEquipment: CustomEquipment | undefined;
-  setEditingEquipment: (equipment: CustomEquipment | undefined) => void;
-  pendingImportEquipment: {
-    equipment: CustomEquipment;
-    methods?: Method[];
-  } | null;
-  setPendingImportEquipment: (
-    data: { equipment: CustomEquipment; methods?: Method[] } | null
-  ) => void;
+  equipmentEditor: EquipmentEditor | null;
+  onCloseEquipmentEditor: () => void;
   showEquipmentManagement: boolean;
   setShowEquipmentManagement: (show: boolean) => void;
-  handleSaveEquipment: (
-    equipment: CustomEquipment,
-    methods?: Method[]
-  ) => Promise<void>;
+  handleSaveEquipment: (command: EquipmentSave) => Promise<void>;
   handleDeleteEquipment: (equipment: CustomEquipment) => Promise<void>;
   handleAddEquipment: () => void;
   handleEditEquipment: (equipment: CustomEquipment) => void;
   handleShareEquipment: (equipment: CustomEquipment) => Promise<void>;
   handleImportEquipmentToForm: (
-    equipment: CustomEquipment,
+    equipment: EquipmentDraft,
     methods?: Method[]
   ) => void;
 
@@ -309,10 +306,8 @@ const AppModals: React.FC<AppModalsProps> = ({
   setEditingBean,
   editingBeanState,
   setEditingBeanState,
-  recognitionImage,
-  setRecognitionImage,
-  recognitionImageBeanId,
-  setRecognitionImageBeanId,
+  recognition,
+  clearRecognition,
   handleSaveBean,
   handleSaveNewBeanDetail,
   handleBeanListChange,
@@ -352,12 +347,8 @@ const AppModals: React.FC<AppModalsProps> = ({
   setNoteDetailData,
 
   // 器具相关
-  showEquipmentForm,
-  setShowEquipmentForm,
-  editingEquipment,
-  setEditingEquipment,
-  pendingImportEquipment,
-  setPendingImportEquipment,
+  equipmentEditor,
+  onCloseEquipmentEditor,
   showEquipmentManagement,
   setShowEquipmentManagement,
   handleSaveEquipment,
@@ -806,14 +797,11 @@ const AppModals: React.FC<AppModalsProps> = ({
           setShowBeanForm(false);
           setEditingBean(null);
           setEditingBeanState('roasted');
-          setRecognitionImage(null);
-          setRecognitionImageBeanId(null);
+          clearRecognition();
         }}
         initialBeanState={editingBeanState}
         recognitionImage={
-          recognitionImageBeanId && editingBean?.id === recognitionImageBeanId
-            ? recognitionImage
-            : null
+          recognition?.bean === editingBean ? recognition.image : null
         }
       />
 
@@ -823,6 +811,9 @@ const AppModals: React.FC<AppModalsProps> = ({
           isOpen={beanDetailOpen}
           isCovered={brewingNoteEditOpen}
           bean={beanDetailData}
+          recognition={
+            recognition?.bean === beanDetailData ? recognition : undefined
+          }
           onClose={() => {
             setBeanDetailOpen(false);
             setBeanDetailAddMode(false);
@@ -1069,17 +1060,10 @@ const AppModals: React.FC<AppModalsProps> = ({
 
       {/* 器具相关模态框 */}
       <CustomEquipmentFormModal
-        showForm={showEquipmentForm}
-        onClose={() => {
-          setShowEquipmentForm(false);
-          setEditingEquipment(undefined);
-          setPendingImportEquipment(null);
-        }}
+        editor={equipmentEditor}
+        onClose={onCloseEquipmentEditor}
         onSave={handleSaveEquipment}
-        editingEquipment={editingEquipment}
         onImport={handleOpenEquipmentImport}
-        pendingImportData={pendingImportEquipment}
-        onClearPendingImport={() => setPendingImportEquipment(null)}
       />
 
       <EquipmentImportFilePicker

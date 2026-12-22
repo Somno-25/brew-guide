@@ -8,12 +8,6 @@
  * - 远程变更必须通过 Store 通知 UI，而不是直接触发事件
  */
 
-import {
-  brewingNoteRepository,
-  coffeeBeanRepository,
-  customEquipmentRepository,
-  customMethodRepository,
-} from '@/lib/data/repositories';
 import { SYNC_TABLES } from '../../syncOperations';
 import type { RealtimeSyncTable } from '../types';
 import type { CoffeeBean } from '@/types/app';
@@ -73,6 +67,13 @@ export async function notifyStoreDelete(
       useBrewingNoteStore.setState(s => ({
         notes: s.notes.filter(n => n.id !== recordId),
       }));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('brewingNoteDataChanged', {
+            detail: { action: 'delete', noteId: recordId, source: 'remote' },
+          })
+        );
+      }
     } else if (table === SYNC_TABLES.CUSTOM_EQUIPMENTS) {
       const { useCustomEquipmentStore } =
         await import('@/lib/stores/customEquipmentStore');
@@ -156,7 +157,7 @@ export async function notifyStoreUpsert(
 }
 
 /**
- * 从 IndexedDB 刷新所有 Store
+ * 复用 Store 的刷新入口，避免用同步期间读到的旧列表覆盖已提交的修改。
  */
 export async function refreshAllStores(): Promise<void> {
   try {
@@ -164,33 +165,22 @@ export async function refreshAllStores(): Promise<void> {
       (async () => {
         const { useCoffeeBeanStore } =
           await import('@/lib/stores/coffeeBeanStore');
-        const beans = await coffeeBeanRepository.list();
-        useCoffeeBeanStore.getState().setBeans(beans);
+        await useCoffeeBeanStore.getState().refreshBeans();
       })(),
       (async () => {
         const { useBrewingNoteStore } =
           await import('@/lib/stores/brewingNoteStore');
-        const notes = await brewingNoteRepository.list();
-        useBrewingNoteStore.getState().setNotes(notes);
+        await useBrewingNoteStore.getState().refreshNotes();
       })(),
       (async () => {
         const { useCustomEquipmentStore } =
           await import('@/lib/stores/customEquipmentStore');
-        const equipments = await customEquipmentRepository.list();
-        useCustomEquipmentStore.setState({ equipments });
+        await useCustomEquipmentStore.getState().refreshEquipments();
       })(),
       (async () => {
         const { useCustomMethodStore } =
           await import('@/lib/stores/customMethodStore');
-        const methodsData = await customMethodRepository.list();
-        const methodsByEquipment: Record<string, Method[]> = {};
-        for (const item of methodsData) {
-          methodsByEquipment[item.equipmentId] = item.methods;
-        }
-        useCustomMethodStore.setState({
-          methodsByEquipment,
-          initialized: true,
-        });
+        await useCustomMethodStore.getState().refreshMethods();
       })(),
     ]);
   } catch (error) {
