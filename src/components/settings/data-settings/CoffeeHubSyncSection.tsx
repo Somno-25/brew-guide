@@ -2,9 +2,13 @@
 
 import React, { useState, useCallback } from 'react';
 import { SettingSection, SettingRow, SettingInput } from '../atomic';
-import { useCoffeeBeanStore } from '@/lib/stores/coffeeBeanStore';
+import {
+  formatCoffeeBeanAmount,
+  useCoffeeBeanStore,
+} from '@/lib/stores/coffeeBeanStore';
 import {
   loadCoffeeHubConfig,
+  pullAndApplyCoffeeHubDeductions,
   saveCoffeeHubConfig,
   syncBeansToCoffeeHub,
   testCoffeeHub,
@@ -49,11 +53,25 @@ export const CoffeeHubSyncSection: React.FC = () => {
   const handleSync = useCallback(async () => {
     setBusy(true);
     setStatus('同步中…');
+    const pullRes = await pullAndApplyCoffeeHubDeductions(cfg, {
+      syncBack: false,
+    });
+    if (!pullRes.ok) {
+      setStatus(pullRes.error || '同步失败');
+      setBusy(false);
+      return;
+    }
+
     const beans = useCoffeeBeanStore.getState().beans;
     const res = await syncBeansToCoffeeHub(beans, cfg);
     if (res.ok) {
       update({ lastSyncedAt: Date.now() });
-      setStatus(`已同步 ${res.saved ?? beans.length} 支豆`);
+      const savedCount = res.saved ?? beans.length;
+      setStatus(
+        pullRes.deductedCount > 0
+          ? `已扣减 ${pullRes.deductedCount} 杯（${formatCoffeeBeanAmount(pullRes.totalGrams)}g），同步 ${savedCount} 支豆`
+          : `已同步 ${savedCount} 支豆`
+      );
     } else {
       setStatus(res.error || '同步失败');
     }
@@ -96,7 +114,7 @@ export const CoffeeHubSyncSection: React.FC = () => {
             onClick={handleSync}
             className="rounded-full bg-neutral-800 px-3 py-1 text-xs font-medium text-neutral-50 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-900"
           >
-            上传生豆/熟豆
+            同步
           </button>
         </div>
       </SettingRow>

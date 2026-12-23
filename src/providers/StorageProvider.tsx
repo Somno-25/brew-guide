@@ -8,6 +8,7 @@ import { getRealtimeSyncService } from '@/lib/supabase/realtime';
 import { useSettingsStore } from '@/lib/stores/settingsStore';
 import { useDataLayer } from './DataLayerProvider';
 import { useCalendarSync } from '@/lib/calendarSync/useCalendarSync';
+import { useCoffeeHubAutoSync } from '@/lib/coffee-hub/useCoffeeHubAutoSync';
 
 // 检查是否在 Tauri 环境中
 const isTauri = () => {
@@ -49,6 +50,7 @@ export default function StorageInit() {
   // 同步咖啡豆数据到 Tauri 菜单栏（桌面端）
   useTraySync(handleNavigateToBean);
   useCalendarSync(dataLayerReady);
+  useCoffeeHubAutoSync(dataLayerReady);
 
   // 初始化托盘图标可见性（根据设置）
   const showMenuBarIcon = useSettingsStore(
