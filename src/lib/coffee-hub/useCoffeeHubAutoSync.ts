@@ -6,6 +6,7 @@ import {
   loadCoffeeHubConfig,
   normalizeHubBase,
   pullAndApplyCoffeeHubDeductions,
+  pullAndApplyCoffeeHubRoasts,
 } from './hubSync';
 
 const FOCUS_THROTTLE_MS = 5_000;
@@ -25,9 +26,15 @@ export function useCoffeeHubAutoSync(enabled: boolean): void {
       if (!force && now - lastAttemptRef.current < FOCUS_THROTTLE_MS) return;
       lastAttemptRef.current = now;
 
-      void pullAndApplyCoffeeHubDeductions(cfg).catch(() => {
-        // Silent background sync: never disrupt UI
-      });
+      // Apply pending ERoast batches first (creates roasted beans + deducts green beans),
+      // then reconcile pending Lita espresso shots (deducts roasted beans).
+      void pullAndApplyCoffeeHubRoasts(cfg)
+        .catch(() => undefined)
+        .finally(() => {
+          void pullAndApplyCoffeeHubDeductions(cfg).catch(() => {
+            // Silent background sync: never disrupt UI
+          });
+        });
     };
 
     triggerPull(true);

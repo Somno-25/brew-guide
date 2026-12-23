@@ -9,6 +9,7 @@ import {
 import {
   loadCoffeeHubConfig,
   pullAndApplyCoffeeHubDeductions,
+  pullAndApplyCoffeeHubRoasts,
   saveCoffeeHubConfig,
   syncBeansToCoffeeHub,
   testCoffeeHub,
@@ -53,6 +54,15 @@ export const CoffeeHubSyncSection: React.FC = () => {
   const handleSync = useCallback(async () => {
     setBusy(true);
     setStatus('同步中…');
+    const roastRes = await pullAndApplyCoffeeHubRoasts(cfg, {
+      syncBack: false,
+    });
+    if (!roastRes.ok) {
+      setStatus(roastRes.error || '同步失败');
+      setBusy(false);
+      return;
+    }
+
     const pullRes = await pullAndApplyCoffeeHubDeductions(cfg, {
       syncBack: false,
     });
@@ -67,11 +77,19 @@ export const CoffeeHubSyncSection: React.FC = () => {
     if (res.ok) {
       update({ lastSyncedAt: Date.now() });
       const savedCount = res.saved ?? beans.length;
-      setStatus(
-        pullRes.deductedCount > 0
-          ? `已扣减 ${pullRes.deductedCount} 杯（${formatCoffeeBeanAmount(pullRes.totalGrams)}g），同步 ${savedCount} 支豆`
-          : `已同步 ${savedCount} 支豆`
-      );
+      const summaryParts: string[] = [];
+      if (roastRes.appliedCount > 0) {
+        summaryParts.push(
+          `新熟豆 ${roastRes.appliedCount} 锅（-${formatCoffeeBeanAmount(roastRes.totalGreenGrams)}g 生豆）`
+        );
+      }
+      if (pullRes.deductedCount > 0) {
+        summaryParts.push(
+          `扣减 ${pullRes.deductedCount} 杯（${formatCoffeeBeanAmount(pullRes.totalGrams)}g）`
+        );
+      }
+      summaryParts.push(`已同步 ${savedCount} 支豆`);
+      setStatus(summaryParts.join('，'));
     } else {
       setStatus(res.error || '同步失败');
     }

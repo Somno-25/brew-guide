@@ -10,10 +10,13 @@ import {
   formatLitaShotNote,
   MAX_DEDUCTED_IDS,
   normalizeHubBase,
+  parsePendingRoasts,
   parsePendingShots,
   parseShotTimestamp,
   pullAndApplyCoffeeHubDeductions,
+  pullAndApplyCoffeeHubRoasts,
   recordDeductedShotIds,
+  suggestRoastedBatchName,
   toHubBeanPayload,
   type CoffeeHubConfig,
 } from './hubSync';
@@ -793,5 +796,157 @@ describe('pullAndApplyCoffeeHubDeductions', () => {
     expect(ackBodies[1].items).toEqual([
       { id: 'shot-edit', beanId: 'bean-b', doseGrams: 19 },
     ]);
+  });
+});
+
+describe('pullAndApplyCoffeeHubRoasts', () => {
+  const cfg: CoffeeHubConfig = {
+    url: 'https://coffee-hub.example.workers.dev',
+    token: 'secret-token',
+  };
+
+  it('deducts green bean stock, creates auto-numbered roasted bean, acks, is idempotent, and syncs back', async () => {
+    let beans: CoffeeBean[] = [
+      buildBean({
+        id: 'gb-kenya',
+        name: '柏拉AA+',
+        beanState: 'green',
+        beanType: 'espresso',
+        capacity: '1000',
+        remaining: '500',
+        flavor: ['黑加仑', '焦糖'],
+      }),
+      buildBean({
+        id: 'rb-14',
+        name: '柏拉AA+ #14',
+        beanState: 'roasted',
+        capacity: '104',
+        remaining: '104',
+        sourceGreenBeanId: 'gb-kenya',
+      }),
+    ];
+    let ledger: string[] = [];
+    const ackBodies: Array<{ ids: string[] }> = [];
+    const pushedBeans: Array<{
+      beans: Array<{ id: string; name: string; remainingGrams: number | null }>;
+    }> = [];
+
+    expect(
+      parsePendingRoasts({
+        roasts: [
+          {
+            id: 'r1',
+            green_bean_id: 'gb-kenya',
+            weight_in: 120,
+            weight_out: 102.7,
+          },
+        ],
+      })
+    ).toHaveLength(1);
+    expect(suggestRoastedBatchName(beans[0], beans)).toBe('柏拉AA+ #15');
+
+    const fetchFn = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/roasts/pending-inventory')) {
+          return jsonResponse({
+            roasts: [
+              {
+                id: 'roast-uuid-1',
+                started_at: '2026-12-23T16:29:01Z',
+                bean_name: '柏拉AA+',
+                green_bean_id: 'gb-kenya',
+                green_bean_name: '柏拉AA+',
+                weight_in: 120,
+                weight_out: 102.7,
+                weight_loss: 14.4,
+                duration_sec: 636,
+                drop_temp: 242.1,
+                dev_pct: 21.1,
+              },
+            ],
+          });
+        }
+        if (url.endsWith('/api/roasts/ack-inventory')) {
+          ackBodies.push(JSON.parse(String(init?.body)));
+          return jsonResponse({ ok: true, acked: 1 });
+        }
+        if (url.endsWith('/api/beans')) {
+          pushedBeans.push(JSON.parse(String(init?.body)));
+          return jsonResponse({ ok: true, saved: beans.length });
+        }
+        return jsonResponse({ error: 'not found' }, 404);
+      }
+    ) as unknown as typeof fetch;
+
+    const saveRoastBatch = vi.fn(async cmd => {
+      const inp = cmd.draft!.inputs[0];
+      beans = beans.map(b =>
+        b.id === inp.greenBeanId
+          ? {
+              ...b,
+              remaining: formatInventoryAmount(
+                (parseCoffeeBeanAmount(b.remaining) ?? 0) - inp.amount
+              ),
+            }
+          : b
+      );
+      beans.push(
+        buildBean({
+          id: cmd.beanId,
+          name: cmd.draft!.name,
+          beanState: 'roasted',
+          beanType: cmd.draft!.beanType ?? 'omni',
+          roastDate: cmd.draft!.roastDate,
+          roastLevel: cmd.draft!.roastLevel,
+          capacity: String(cmd.draft!.outputAmount),
+          remaining: String(cmd.draft!.outputAmount),
+          sourceGreenBeanId: inp.greenBeanId,
+          flavor: cmd.draft!.flavor ?? [],
+          notes: cmd.draft!.notes,
+        })
+      );
+    });
+
+    const deps = {
+      fetchFn,
+      getBeans: () => beans,
+      saveRoastBatch,
+      loadAppliedRoastIds: () => ledger,
+      saveAppliedRoastIds: (ids: string[]) => {
+        ledger = ids;
+      },
+    };
+
+    const r1 = await pullAndApplyCoffeeHubRoasts(cfg, { deps });
+    expect(r1).toEqual({
+      ok: true,
+      appliedCount: 1,
+      totalGreenGrams: 120,
+      totalRoastedGrams: 102.7,
+    });
+    expect(beans.find(b => b.id === 'gb-kenya')?.remaining).toBe('380');
+    const created = beans.find(
+      b => b.id === 'coffee-hub-roast-bean-roast-uuid-1'
+    );
+    expect(created).toBeDefined();
+    expect(created?.name).toBe('柏拉AA+ #15');
+    expect(created?.remaining).toBe('102.7');
+    expect(created?.flavor).toEqual(['黑加仑', '焦糖']);
+    expect(created?.notes).toContain('失重 14.4%');
+    expect(created?.notes).toContain('DTR 21.1%');
+    expect(ackBodies).toEqual([{ ids: ['roast-uuid-1'] }]);
+    expect(pushedBeans).toHaveLength(1);
+
+    // Second run is strictly idempotent: does not deduct again or duplicate roasted bean
+    const r2 = await pullAndApplyCoffeeHubRoasts(cfg, { deps });
+    expect(r2).toEqual({
+      ok: true,
+      appliedCount: 0,
+      totalGreenGrams: 0,
+      totalRoastedGrams: 0,
+    });
+    expect(saveRoastBatch).toHaveBeenCalledTimes(1);
+    expect(beans.find(b => b.id === 'gb-kenya')?.remaining).toBe('380');
   });
 });

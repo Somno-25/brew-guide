@@ -4,6 +4,13 @@ import {
   parseCoffeeBeanAmount,
 } from '@/lib/coffee-beans/amount';
 import { buildQuickDecrementRecord } from '@/lib/coffee-beans/inventoryRecords';
+import {
+  getNextAvailableNumber,
+  parseBeanName,
+} from '@/lib/coffee-beans/repurchaseNaming';
+import type { RoastingCommand } from '@/lib/coffee-beans/roastingBatch';
+import { getDefaultFlavorPeriodByRoastLevelSync } from '@/lib/utils/flavorPeriodUtils';
+import { getRoastProfileFromAmounts } from '@/lib/utils/roastProfileUtils';
 import type { CoffeeBean } from '@/types/app';
 
 export interface CoffeeHubConfig {
@@ -14,6 +21,8 @@ export interface CoffeeHubConfig {
 
 const STORAGE_KEY = 'brew-guide-coffee-hub';
 export const DEDUCTED_IDS_STORAGE_KEY = 'brew-guide-coffee-hub-deducted-ids';
+export const APPLIED_ROAST_IDS_STORAGE_KEY =
+  'brew-guide-coffee-hub-applied-roast-ids';
 export const MAX_DEDUCTED_IDS = 500;
 
 export function loadCoffeeHubConfig(): CoffeeHubConfig {
@@ -83,6 +92,35 @@ export function saveDeductedShotIds(ids: string[]): void {
     const capped = recordDeductedShotIds([], ids, MAX_DEDUCTED_IDS);
     window.localStorage.setItem(
       DEDUCTED_IDS_STORAGE_KEY,
+      JSON.stringify(capped)
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadAppliedRoastIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(APPLIED_ROAST_IDS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return recordDeductedShotIds(
+      [],
+      parsed.filter((v): v is string => typeof v === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveAppliedRoastIds(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const capped = recordDeductedShotIds([], ids, MAX_DEDUCTED_IDS);
+    window.localStorage.setItem(
+      APPLIED_ROAST_IDS_STORAGE_KEY,
       JSON.stringify(capped)
     );
   } catch {
@@ -693,6 +731,388 @@ async function runPullAndApplyCoffeeHubDeductions(
   }
 
   return { ok: true, deductedCount, totalGrams };
+}
+
+export interface HubPendingRoast {
+  id: string;
+  started_at?: string | number | null;
+  device_name?: string | null;
+  bean_name?: string | null;
+  green_bean_id: string | null;
+  green_bean_name?: string | null;
+  weight_in: number;
+  weight_out: number;
+  weight_loss?: number | null;
+  duration_sec?: number | null;
+  drop_temp?: number | null;
+  first_crack_sec?: number | null;
+  dev_pct?: number | null;
+  note?: string | null;
+}
+
+export interface PullRoastsResult {
+  ok: boolean;
+  appliedCount: number;
+  totalGreenGrams: number;
+  totalRoastedGrams: number;
+  error?: string;
+}
+
+export interface PullRoastsDeps {
+  fetchFn?: typeof fetch;
+  getBeans?: () => CoffeeBean[];
+  saveRoastBatch?: (command: Omit<RoastingCommand, 'now'>) => Promise<unknown>;
+  loadAppliedRoastIds?: () => string[];
+  saveAppliedRoastIds?: (ids: string[]) => void;
+  now?: () => number;
+}
+
+export interface PullRoastsOptions {
+  syncBack?: boolean;
+  deps?: PullRoastsDeps;
+}
+
+export function parsePendingRoasts(payload: unknown): HubPendingRoast[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const raw = (payload as { roasts?: unknown }).roasts;
+  if (!Array.isArray(raw)) return [];
+
+  const roasts: HubPendingRoast[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+    if (!id) continue;
+    const greenBeanId =
+      typeof rec.green_bean_id === 'string' && rec.green_bean_id.trim()
+        ? rec.green_bean_id.trim()
+        : null;
+    const weightIn = parseFiniteNumber(rec.weight_in) ?? 0;
+    const weightOut = parseFiniteNumber(rec.weight_out) ?? 0;
+    roasts.push({
+      id,
+      started_at:
+        typeof rec.started_at === 'string' || typeof rec.started_at === 'number'
+          ? rec.started_at
+          : null,
+      device_name:
+        typeof rec.device_name === 'string' ? rec.device_name.trim() : null,
+      bean_name:
+        typeof rec.bean_name === 'string' ? rec.bean_name.trim() : null,
+      green_bean_id: greenBeanId,
+      green_bean_name:
+        typeof rec.green_bean_name === 'string'
+          ? rec.green_bean_name.trim()
+          : null,
+      weight_in: weightIn > 0 ? weightIn : 0,
+      weight_out: weightOut > 0 ? weightOut : 0,
+      weight_loss: parseFiniteNumber(rec.weight_loss),
+      duration_sec: parseFiniteNumber(rec.duration_sec),
+      drop_temp: parseFiniteNumber(rec.drop_temp),
+      first_crack_sec: parseFiniteNumber(rec.first_crack_sec),
+      dev_pct: parseFiniteNumber(rec.dev_pct),
+      note: typeof rec.note === 'string' ? rec.note.trim() : null,
+    });
+  }
+  return roasts;
+}
+
+export function formatLocalDateFromEpoch(epochMs: number): string {
+  const d = new Date(epochMs);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function formatERoastBatchNote(roast: HubPendingRoast): string {
+  const parts: string[] = [];
+  if (
+    typeof roast.weight_loss === 'number' &&
+    Number.isFinite(roast.weight_loss)
+  ) {
+    parts.push(`失重 ${formatCoffeeBeanAmount(roast.weight_loss)}%`);
+  }
+  if (typeof roast.dev_pct === 'number' && Number.isFinite(roast.dev_pct)) {
+    parts.push(`DTR ${formatCoffeeBeanAmount(roast.dev_pct)}%`);
+  }
+  if (typeof roast.drop_temp === 'number' && Number.isFinite(roast.drop_temp)) {
+    parts.push(`出豆 ${formatCoffeeBeanAmount(roast.drop_temp)}°C`);
+  }
+  if (
+    typeof roast.duration_sec === 'number' &&
+    Number.isFinite(roast.duration_sec) &&
+    roast.duration_sec > 0
+  ) {
+    const mins = Math.floor(roast.duration_sec / 60);
+    const secs = Math.round(roast.duration_sec % 60);
+    parts.push(`${mins}:${String(secs).padStart(2, '0')}`);
+  }
+  if (roast.note) {
+    parts.push(roast.note);
+  }
+  return parts.length ? `ERoast · ${parts.join(' · ')}` : 'ERoast 自动同步';
+}
+
+export function suggestRoastedBatchName(
+  greenBean: CoffeeBean,
+  allBeans: CoffeeBean[]
+): string {
+  const { baseName } = parseBeanName(greenBean.name);
+  const hasExisting = allBeans.some(
+    b => b.beanState !== 'green' && parseBeanName(b.name).baseName === baseName
+  );
+  return hasExisting
+    ? `${baseName} #${getNextAvailableNumber(baseName, allBeans)}`
+    : baseName;
+}
+
+let inFlightRoastPull: Promise<PullRoastsResult> | null = null;
+
+async function runPullAndApplyCoffeeHubRoasts(
+  cfg: CoffeeHubConfig,
+  options?: PullRoastsOptions
+): Promise<PullRoastsResult> {
+  const origin = normalizeHubBase(cfg.url);
+  if (!origin) {
+    return {
+      ok: false,
+      appliedCount: 0,
+      totalGreenGrams: 0,
+      totalRoastedGrams: 0,
+      error: '地址无效',
+    };
+  }
+
+  const deps = options?.deps;
+  const fetchFn = deps?.fetchFn ?? fetch;
+  const syncBack = options?.syncBack ?? true;
+  const nowFn = deps?.now ?? Date.now;
+  const loadIds = deps?.loadAppliedRoastIds ?? loadAppliedRoastIds;
+  const saveIds = deps?.saveAppliedRoastIds ?? saveAppliedRoastIds;
+
+  const authHeaders: Record<string, string> = {};
+  if (cfg.token.trim()) {
+    authHeaders.Authorization = `Bearer ${cfg.token.trim()}`;
+  }
+
+  let pendingRoasts: HubPendingRoast[];
+  try {
+    const r = await fetchFn(`${origin}/api/roasts/pending-inventory`, {
+      headers: authHeaders,
+    });
+    if (r.status === 401) {
+      return {
+        ok: false,
+        appliedCount: 0,
+        totalGreenGrams: 0,
+        totalRoastedGrams: 0,
+        error: 'Token 错误 (401)',
+      };
+    }
+    if (!r.ok) {
+      return {
+        ok: false,
+        appliedCount: 0,
+        totalGreenGrams: 0,
+        totalRoastedGrams: 0,
+        error: `HTTP ${r.status}`,
+      };
+    }
+    const data = (await r.json().catch(() => ({}))) as unknown;
+    pendingRoasts = parsePendingRoasts(data);
+  } catch (err) {
+    return {
+      ok: false,
+      appliedCount: 0,
+      totalGreenGrams: 0,
+      totalRoastedGrams: 0,
+      error: err instanceof Error ? err.message : '网络异常',
+    };
+  }
+
+  if (pendingRoasts.length === 0) {
+    return {
+      ok: true,
+      appliedCount: 0,
+      totalGreenGrams: 0,
+      totalRoastedGrams: 0,
+    };
+  }
+
+  let getBeans = deps?.getBeans;
+  let saveRoastBatch = deps?.saveRoastBatch;
+  if (!getBeans || !saveRoastBatch) {
+    const [{ useCoffeeBeanStore }, { saveRoastingBatch }] = await Promise.all([
+      import('@/lib/stores/coffeeBeanStore'),
+      import('@/lib/managers/roastingBatchManager'),
+    ]);
+    if (!getBeans) getBeans = () => useCoffeeBeanStore.getState().beans;
+    if (!saveRoastBatch) saveRoastBatch = saveRoastingBatch;
+  }
+
+  let ledger = loadIds();
+  const appliedSet = new Set(ledger);
+  const ackIds: string[] = [];
+  let appliedCount = 0;
+  let totalGreenGrams = 0;
+  let totalRoastedGrams = 0;
+  let inventoryChanged = false;
+
+  for (const roast of pendingRoasts) {
+    if (!roast.green_bean_id || !(roast.weight_in > 0) || !(roast.weight_out > 0)) {
+      continue;
+    }
+
+    const noteId = `coffee-hub-roast-${roast.id}`;
+    const roastedBeanId = `coffee-hub-roast-bean-${roast.id}`;
+    const currentBeans = getBeans();
+
+    if (
+      appliedSet.has(roast.id) ||
+      currentBeans.some(b => b.id === roastedBeanId)
+    ) {
+      appliedSet.add(roast.id);
+      ledger = recordDeductedShotIds(ledger, [roast.id]);
+      saveIds(ledger);
+      ackIds.push(roast.id);
+      continue;
+    }
+
+    const greenBean = currentBeans.find(b => b.id === roast.green_bean_id);
+    if (!greenBean || greenBean.beanState !== 'green' || greenBean.isInTransit) {
+      continue;
+    }
+
+    const available = Math.max(
+      0,
+      parseCoffeeBeanAmount(greenBean.remaining) ?? 0
+    );
+    if (available <= 0) {
+      continue;
+    }
+
+    const inputAmount = roundGrams(Math.min(roast.weight_in, available));
+    const outputAmount = roundGrams(Math.min(roast.weight_out, inputAmount));
+    if (inputAmount <= 0 || outputAmount <= 0) {
+      continue;
+    }
+
+    const roastProfile = getRoastProfileFromAmounts(inputAmount, outputAmount);
+    const roastLevel = roastProfile.roastLevel || '中度烘焙';
+    const period = getDefaultFlavorPeriodByRoastLevelSync(roastLevel);
+    const tsMs = parseShotTimestamp(roast.started_at, nowFn());
+    const roastDate = formatLocalDateFromEpoch(tsMs);
+    const name = suggestRoastedBatchName(greenBean, currentBeans);
+
+    try {
+      await saveRoastBatch({
+        noteId,
+        beanId: roastedBeanId,
+        draft: {
+          inputs: [{ greenBeanId: greenBean.id, amount: inputAmount }],
+          name,
+          roaster: greenBean.roaster || '',
+          outputAmount,
+          roastDate,
+          roastLevel,
+          beanType: greenBean.beanType ?? 'omni',
+          notes: formatERoastBatchNote(roast),
+          flavor: Array.isArray(greenBean.flavor) ? greenBean.flavor : [],
+          startDay: period.startDay,
+          endDay: period.endDay,
+        },
+      });
+    } catch {
+      // Leave unacked so it can safely retry on next sync
+      continue;
+    }
+
+    appliedCount += 1;
+    totalGreenGrams = roundGrams(totalGreenGrams + inputAmount);
+    totalRoastedGrams = roundGrams(totalRoastedGrams + outputAmount);
+    inventoryChanged = true;
+
+    appliedSet.add(roast.id);
+    ledger = recordDeductedShotIds(ledger, [roast.id]);
+    saveIds(ledger);
+    ackIds.push(roast.id);
+  }
+
+  const uniqueAckIds = Array.from(new Set(ackIds));
+  if (uniqueAckIds.length > 0) {
+    try {
+      const ackRes = await fetchFn(`${origin}/api/roasts/ack-inventory`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders,
+        },
+        body: JSON.stringify({ ids: uniqueAckIds }),
+      });
+      if (ackRes.status === 401) {
+        return {
+          ok: false,
+          appliedCount,
+          totalGreenGrams,
+          totalRoastedGrams,
+          error: 'Token 错误 (401)',
+        };
+      }
+      if (!ackRes.ok) {
+        return {
+          ok: false,
+          appliedCount,
+          totalGreenGrams,
+          totalRoastedGrams,
+          error: `HTTP ${ackRes.status}`,
+        };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        appliedCount,
+        totalGreenGrams,
+        totalRoastedGrams,
+        error: err instanceof Error ? err.message : '网络异常',
+      };
+    }
+  }
+
+  if (inventoryChanged && syncBack) {
+    const pushRes = await syncBeansToCoffeeHub(getBeans(), cfg, fetchFn);
+    if (!pushRes.ok) {
+      return {
+        ok: false,
+        appliedCount,
+        totalGreenGrams,
+        totalRoastedGrams,
+        error: pushRes.error,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    appliedCount,
+    totalGreenGrams,
+    totalRoastedGrams,
+  };
+}
+
+export async function pullAndApplyCoffeeHubRoasts(
+  cfg: CoffeeHubConfig,
+  options?: PullRoastsOptions
+): Promise<PullRoastsResult> {
+  if (options?.deps) {
+    return runPullAndApplyCoffeeHubRoasts(cfg, options);
+  }
+  if (inFlightRoastPull) {
+    return inFlightRoastPull;
+  }
+  inFlightRoastPull = runPullAndApplyCoffeeHubRoasts(cfg, options).finally(
+    () => {
+      inFlightRoastPull = null;
+    }
+  );
+  return inFlightRoastPull;
 }
 
 export async function pullAndApplyCoffeeHubDeductions(
