@@ -197,7 +197,13 @@ describe('pending shot helpers', () => {
         duration_sec: 29.4,
         temp_c: 93,
         pressure_bar: 9,
+        grinder: null,
+        grind_setting: null,
+        brew_method: null,
         note: 'syrupy',
+        inventory_deducted: 0,
+        deducted_bean_id: null,
+        deducted_dose_g: null,
       },
       {
         id: 'shot-no-dose',
@@ -210,7 +216,13 @@ describe('pending shot helpers', () => {
         duration_sec: null,
         temp_c: null,
         pressure_bar: null,
+        grinder: null,
+        grind_setting: null,
+        brew_method: null,
         note: null,
+        inventory_deducted: 0,
+        deducted_bean_id: null,
+        deducted_dose_g: null,
       },
     ]);
   });
@@ -399,7 +411,13 @@ describe('pullAndApplyCoffeeHubDeductions', () => {
     });
 
     expect(ledger).toEqual(['shot-1', 'shot-2']);
-    expect(ackBodies).toEqual([{ ids: ['shot-1', 'shot-2'] }]);
+    expect(ackBodies[0]).toMatchObject({
+      ids: ['shot-1', 'shot-2'],
+      items: [
+        { id: 'shot-1', beanId: 'bean-a', doseGrams: 18 },
+        { id: 'shot-2', beanId: 'bean-low', doseGrams: 18 },
+      ],
+    });
     expect(beanPushBodies).toHaveLength(1);
     expect(beanPushBodies[0].beans).toEqual(
       expect.arrayContaining([
@@ -491,7 +509,7 @@ describe('pullAndApplyCoffeeHubDeductions', () => {
     expect(second).toEqual({ ok: true, deductedCount: 0, totalGrams: 0 });
     expect(beans[0].remaining).toBe('82');
     expect(applyQuickDecrement).toHaveBeenCalledTimes(1);
-    expect(ackBodies).toEqual([{ ids: ['shot-dup'] }, { ids: ['shot-dup'] }]);
+    expect(ackBodies.map(b => b.ids)).toEqual([['shot-dup'], ['shot-dup']]);
     expect(beanPushCount).toBe(1);
   });
 
@@ -624,6 +642,156 @@ describe('pullAndApplyCoffeeHubDeductions', () => {
     expect(beans.find(b => b.id === 'bean-batch')?.remaining).toBe('0');
     expect(applyQuickDecrement).toHaveBeenCalledTimes(2);
     expect(ledger).toEqual(['shot-empty', 'shot-b1', 'shot-b2']);
-    expect(ackBodies).toEqual([{ ids: ['shot-empty', 'shot-b1', 'shot-b2'] }]);
+    expect(ackBodies[0]).toMatchObject({
+      ids: ['shot-empty', 'shot-b1', 'shot-b2'],
+    });
+  });
+
+  it('reconciles post-deduction dose edit (+1g delta) and bean swap (refund old + deduct new) with grinder metadata', async () => {
+    let beans: CoffeeBean[] = [
+      buildBean({
+        id: 'bean-a',
+        name: 'Kenya AA #13',
+        beanState: 'roasted',
+        capacity: '120',
+        remaining: '82', // already had 18g deducted from 100g
+      }),
+      buildBean({
+        id: 'bean-b',
+        name: 'Ethiopia Washed',
+        beanState: 'roasted',
+        capacity: '120',
+        remaining: '90',
+      }),
+    ];
+    const notesById = new Map<string, BrewingNote>([
+      [
+        'coffee-hub-shot-shot-edit',
+        {
+          id: 'coffee-hub-shot-shot-edit',
+          timestamp: 1_700_000_000_000,
+          source: 'quick-decrement',
+          beanId: 'bean-a',
+          quickDecrementAmount: 18,
+          equipment: '',
+          method: '',
+          params: {
+            coffee: '18g',
+            water: '36g',
+            ratio: '',
+            grindSize: '',
+            temp: '93°C',
+          },
+          rating: 0,
+          taste: { acidity: 0, sweetness: 0, bitterness: 0, body: 0 },
+          notes: 'Lita 18g→36g',
+        },
+      ],
+    ]);
+    let ledger: string[] = ['shot-edit'];
+    const ackBodies: Array<{
+      ids: string[];
+      items: Array<{ id: string; beanId: string | null; doseGrams: number }>;
+    }> = [];
+
+    let currentShot = {
+      id: 'shot-edit',
+      bean_id: 'bean-a',
+      dose_g: 19,
+      yield_g: 41.2,
+      duration_sec: 35,
+      temp_c: 94.1,
+      grinder: 'DF64V',
+      grind_setting: '12.5',
+      inventory_deducted: 1,
+      deducted_bean_id: 'bean-a',
+      deducted_dose_g: 18,
+    };
+
+    const fetchFn = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/shots/pending-deduction')) {
+          return jsonResponse({ shots: [currentShot] });
+        }
+        if (url.endsWith('/api/shots/ack-deduction')) {
+          ackBodies.push(JSON.parse(String(init?.body)));
+          return jsonResponse({ ok: true, acked: 1 });
+        }
+        if (url.endsWith('/api/beans')) {
+          return jsonResponse({ ok: true, saved: beans.length });
+        }
+        return jsonResponse({ error: 'not found' }, 404);
+      }
+    ) as unknown as typeof fetch;
+
+    const applyQuickDecrement = vi.fn(
+      async (note: BrewingNote, options?: { expectedRecord?: BrewingNote }) => {
+        const prev = options?.expectedRecord;
+        if (prev?.beanId && (prev.quickDecrementAmount ?? 0) > 0) {
+          beans = beans.map(b => {
+            if (b.id !== prev.beanId) return b;
+            const cur = parseCoffeeBeanAmount(b.remaining) ?? 0;
+            return {
+              ...b,
+              remaining: formatInventoryAmount(
+                cur + (prev.quickDecrementAmount ?? 0)
+              ),
+            };
+          });
+        }
+        beans = beans.map(b => {
+          if (b.id !== note.beanId) return b;
+          const cur = parseCoffeeBeanAmount(b.remaining) ?? 0;
+          return {
+            ...b,
+            remaining: formatInventoryAmount(
+              Math.max(0, cur - (note.quickDecrementAmount ?? 0))
+            ),
+          };
+        });
+        notesById.set(note.id, note);
+      }
+    );
+
+    const deps = {
+      fetchFn,
+      getBeans: () => beans,
+      getExistingNote: (id: string) => notesById.get(id),
+      applyQuickDecrement,
+      loadDeductedIds: () => ledger,
+      saveDeductedIds: (ids: string[]) => {
+        ledger = ids;
+      },
+    };
+
+    // Step 1: Dose edited 18g -> 19g on same bean -> only +1g deducted (82 -> 81)
+    const r1 = await pullAndApplyCoffeeHubDeductions(cfg, { deps });
+    expect(r1).toEqual({ ok: true, deductedCount: 1, totalGrams: 1 });
+    expect(beans.find(b => b.id === 'bean-a')?.remaining).toBe('81');
+    expect(notesById.get('coffee-hub-shot-shot-edit')?.params?.grindSize).toBe(
+      'DF64V · 12.5'
+    );
+    expect(notesById.get('coffee-hub-shot-shot-edit')?.notes).toContain(
+      'DF64V · 12.5'
+    );
+    expect(ackBodies[0].items).toEqual([
+      { id: 'shot-edit', beanId: 'bean-a', doseGrams: 19 },
+    ]);
+
+    // Step 2: Bean swapped bean-a -> bean-b (19g) -> bean-a refunded +19g (81 -> 100), bean-b deducted -19g (90 -> 71)
+    currentShot = {
+      ...currentShot,
+      bean_id: 'bean-b',
+      deducted_bean_id: 'bean-a',
+      deducted_dose_g: 19,
+    };
+    const r2 = await pullAndApplyCoffeeHubDeductions(cfg, { deps });
+    expect(r2).toEqual({ ok: true, deductedCount: 1, totalGrams: 19 });
+    expect(beans.find(b => b.id === 'bean-a')?.remaining).toBe('100');
+    expect(beans.find(b => b.id === 'bean-b')?.remaining).toBe('71');
+    expect(ackBodies[1].items).toEqual([
+      { id: 'shot-edit', beanId: 'bean-b', doseGrams: 19 },
+    ]);
   });
 });

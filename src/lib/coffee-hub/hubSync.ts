@@ -155,7 +155,13 @@ export interface HubPendingShot {
   duration_sec?: number | null;
   temp_c?: number | null;
   pressure_bar?: number | null;
+  grinder?: string | null;
+  grind_setting?: string | null;
+  brew_method?: string | null;
   note?: string | null;
+  inventory_deducted?: number;
+  deducted_bean_id?: string | null;
+  deducted_dose_g?: number | null;
 }
 
 export interface PullDeductionsResult {
@@ -168,7 +174,11 @@ export interface PullDeductionsResult {
 export interface PullDeductionsDeps {
   fetchFn?: typeof fetch;
   getBeans?: () => CoffeeBean[];
-  applyQuickDecrement?: (note: BrewingNote) => Promise<void>;
+  getExistingNote?: (id: string) => BrewingNote | undefined;
+  applyQuickDecrement?: (
+    note: BrewingNote,
+    options?: { expectedRecord?: BrewingNote }
+  ) => Promise<void>;
   loadDeductedIds?: () => string[];
   saveDeductedIds?: (ids: string[]) => void;
   now?: () => number;
@@ -197,6 +207,11 @@ export function parsePendingShots(payload: unknown): HubPendingShot[] {
         : null;
     const dose = parseFiniteNumber(rec.dose_g) ?? 0;
 
+    const deductedBeanId =
+      typeof rec.deducted_bean_id === 'string' && rec.deducted_bean_id.trim()
+        ? rec.deducted_bean_id.trim()
+        : null;
+
     shots.push({
       id,
       started_at:
@@ -211,7 +226,15 @@ export function parsePendingShots(payload: unknown): HubPendingShot[] {
       duration_sec: parseFiniteNumber(rec.duration_sec),
       temp_c: parseFiniteNumber(rec.temp_c),
       pressure_bar: parseFiniteNumber(rec.pressure_bar),
+      grinder: typeof rec.grinder === 'string' ? rec.grinder.trim() : null,
+      grind_setting:
+        typeof rec.grind_setting === 'string' ? rec.grind_setting.trim() : null,
+      brew_method:
+        typeof rec.brew_method === 'string' ? rec.brew_method.trim() : null,
       note: typeof rec.note === 'string' ? rec.note : null,
+      inventory_deducted: parseFiniteNumber(rec.inventory_deducted) ?? 0,
+      deducted_bean_id: deductedBeanId,
+      deducted_dose_g: parseFiniteNumber(rec.deducted_dose_g),
     });
   }
   return shots;
@@ -244,6 +267,21 @@ export function parseShotTimestamp(
   return fallback;
 }
 
+export function formatShotGrindSize(shot: HubPendingShot): string {
+  return [shot.grinder?.trim(), shot.grind_setting?.trim()]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export function shotNeedsDeltaReconciliation(shot: HubPendingShot): boolean {
+  if (shot.inventory_deducted !== 1) return false;
+  const curBean = shot.bean_id ?? '';
+  const prevBean = shot.deducted_bean_id ?? '';
+  if (curBean !== prevBean) return true;
+  const prevDose = shot.deducted_dose_g ?? 0;
+  return Math.abs(shot.dose_g - prevDose) >= 0.05;
+}
+
 export function formatLitaShotNote(shot: HubPendingShot): string {
   const doseStr = `${formatCoffeeBeanAmount(shot.dose_g)}g`;
   const hasYield =
@@ -268,6 +306,10 @@ export function formatLitaShotNote(shot: HubPendingShot): string {
     shot.temp_c > 0
   ) {
     parts.push(`${formatCoffeeBeanAmount(shot.temp_c)}°C`);
+  }
+  const grindStr = formatShotGrindSize(shot);
+  if (grindStr) {
+    parts.push(grindStr);
   }
   if (typeof shot.note === 'string' && shot.note.trim()) {
     parts.push(shot.note.trim());
@@ -442,8 +484,12 @@ async function runPullAndApplyCoffeeHubDeductions(
   }
 
   let getBeans = deps?.getBeans;
+  let getExistingNote = deps?.getExistingNote;
   let applyQuickDecrement = deps?.applyQuickDecrement;
-  if (!getBeans || !applyQuickDecrement) {
+  if (deps?.applyQuickDecrement && !getExistingNote) {
+    getExistingNote = () => undefined;
+  }
+  if (!getBeans || !applyQuickDecrement || !getExistingNote) {
     const [{ useCoffeeBeanStore }, { useBrewingNoteStore }] = await Promise.all(
       [
         import('@/lib/stores/coffeeBeanStore'),
@@ -453,16 +499,28 @@ async function runPullAndApplyCoffeeHubDeductions(
     if (!getBeans) {
       getBeans = () => useCoffeeBeanStore.getState().beans;
     }
+    if (!getExistingNote) {
+      if (!useBrewingNoteStore.getState().initialized) {
+        await useBrewingNoteStore.getState().loadNotes();
+      }
+      getExistingNote = id => useBrewingNoteStore.getState().getNoteById(id);
+    }
     if (!applyQuickDecrement) {
-      applyQuickDecrement = async note => {
-        await useBrewingNoteStore.getState().saveNoteWithInventory(note);
+      applyQuickDecrement = async (note, saveOpts) => {
+        await useBrewingNoteStore
+          .getState()
+          .saveNoteWithInventory(note, saveOpts);
       };
     }
   }
 
   let ledger = loadIds();
   const deductedSet = new Set(ledger);
-  const ackIds: string[] = [];
+  const ackItems: Array<{
+    id: string;
+    beanId: string | null;
+    doseGrams: number;
+  }> = [];
   let deductedCount = 0;
   let totalGrams = 0;
   let inventoryChanged = false;
@@ -470,24 +528,43 @@ async function runPullAndApplyCoffeeHubDeductions(
   for (const shot of pendingShots) {
     if (!shot.bean_id || !(shot.dose_g > 0)) continue;
 
-    if (deductedSet.has(shot.id)) {
-      ackIds.push(shot.id);
+    const isDelta = shotNeedsDeltaReconciliation(shot);
+    if (!isDelta && deductedSet.has(shot.id)) {
+      ackItems.push({
+        id: shot.id,
+        beanId: shot.bean_id,
+        doseGrams: shot.dose_g,
+      });
       continue;
     }
 
     const bean = getBeans().find(b => b.id === shot.bean_id);
     if (!bean || bean.beanState === 'green') continue;
 
-    const { actualDeduction } = computeShotDeduction(bean, shot.dose_g);
-    if (actualDeduction > 0) {
+    const noteId = `coffee-hub-shot-${shot.id}`;
+    const existingNote = getExistingNote(noteId);
+
+    // For delta reconciliation on an existing note, available stock includes reversing the prior dose on the same bean
+    const prevSameBeanDose =
+      existingNote && existingNote.beanId === bean.id
+        ? (existingNote.quickDecrementAmount ?? 0)
+        : 0;
+    const currentRem = Math.max(0, parseCoffeeBeanAmount(bean.remaining) ?? 0);
+    const availableForShot = roundGrams(currentRem + prevSameBeanDose);
+    const targetAmount = existingNote
+      ? roundGrams(Math.min(shot.dose_g, availableForShot))
+      : computeShotDeduction(bean, shot.dose_g).actualDeduction;
+
+    if (targetAmount > 0) {
       const baseRecord = buildQuickDecrementRecord(
         bean,
-        actualDeduction,
-        parseShotTimestamp(shot.started_at, nowFn())
+        targetAmount,
+        existingNote?.timestamp ?? parseShotTimestamp(shot.started_at, nowFn())
       );
+      const grindSize = formatShotGrindSize(shot);
       const note: BrewingNote = {
-        id: `coffee-hub-shot-${shot.id}`,
         ...baseRecord,
+        id: noteId,
         notes: formatLitaShotNote(shot),
         totalTime:
           typeof shot.duration_sec === 'number' &&
@@ -496,13 +573,15 @@ async function runPullAndApplyCoffeeHubDeductions(
             ? Math.round(shot.duration_sec)
             : 0,
         params: {
-          ...baseRecord.params,
+          coffee: baseRecord.params?.coffee ?? `${formatCoffeeBeanAmount(targetAmount)}g`,
           water:
             typeof shot.yield_g === 'number' &&
             Number.isFinite(shot.yield_g) &&
             shot.yield_g > 0
               ? `${formatCoffeeBeanAmount(shot.yield_g)}g`
               : '',
+          ratio: baseRecord.params?.ratio ?? '',
+          grindSize: grindSize || baseRecord.params?.grindSize || '',
           temp:
             typeof shot.temp_c === 'number' &&
             Number.isFinite(shot.temp_c) &&
@@ -513,8 +592,18 @@ async function runPullAndApplyCoffeeHubDeductions(
       };
 
       const beforeRemaining = parseCoffeeBeanAmount(bean.remaining) ?? 0;
+      const oldBeanId = existingNote?.beanId;
+      const oldBeanBefore =
+        oldBeanId && oldBeanId !== bean.id
+          ? (parseCoffeeBeanAmount(
+              getBeans().find(b => b.id === oldBeanId)?.remaining
+            ) ?? 0)
+          : 0;
       try {
-        await applyQuickDecrement(note);
+        await applyQuickDecrement(
+          note,
+          existingNote ? { expectedRecord: existingNote } : undefined
+        );
       } catch {
         // Leave unacked so the shot can retry safely later
         continue;
@@ -523,13 +612,17 @@ async function runPullAndApplyCoffeeHubDeductions(
       const afterBean = getBeans().find(b => b.id === bean.id);
       const afterRemaining =
         parseCoffeeBeanAmount(afterBean?.remaining) ?? beforeRemaining;
-      const appliedGrams = Math.max(
-        0,
-        roundGrams(beforeRemaining - afterRemaining)
-      );
-      if (appliedGrams > 0) {
+      const oldBeanAfter =
+        oldBeanId && oldBeanId !== bean.id
+          ? (parseCoffeeBeanAmount(
+              getBeans().find(b => b.id === oldBeanId)?.remaining
+            ) ?? oldBeanBefore)
+          : oldBeanBefore;
+      const deltaGrams = roundGrams(beforeRemaining - afterRemaining);
+      const oldChanged = Math.abs(oldBeanAfter - oldBeanBefore) >= 0.001;
+      if (Math.abs(deltaGrams) >= 0.001 || oldChanged) {
         deductedCount += 1;
-        totalGrams = roundGrams(totalGrams + appliedGrams);
+        totalGrams = roundGrams(totalGrams + Math.max(0, deltaGrams));
         inventoryChanged = true;
       }
     }
@@ -537,10 +630,20 @@ async function runPullAndApplyCoffeeHubDeductions(
     deductedSet.add(shot.id);
     ledger = recordDeductedShotIds(ledger, [shot.id]);
     saveIds(ledger);
-    ackIds.push(shot.id);
+    ackItems.push({
+      id: shot.id,
+      beanId: shot.bean_id,
+      doseGrams: shot.dose_g,
+    });
   }
 
-  const uniqueAckIds = Array.from(new Set(ackIds));
+  const dedupMap = new Map<
+    string,
+    { id: string; beanId: string | null; doseGrams: number }
+  >();
+  for (const it of ackItems) dedupMap.set(it.id, it);
+  const uniqueItems = Array.from(dedupMap.values());
+  const uniqueAckIds = uniqueItems.map(i => i.id);
   if (uniqueAckIds.length > 0) {
     try {
       const ackRes = await fetchFn(`${origin}/api/shots/ack-deduction`, {
@@ -549,7 +652,7 @@ async function runPullAndApplyCoffeeHubDeductions(
           'Content-Type': 'application/json',
           ...authHeaders,
         },
-        body: JSON.stringify({ ids: uniqueAckIds }),
+        body: JSON.stringify({ ids: uniqueAckIds, items: uniqueItems }),
       });
       if (ackRes.status === 401) {
         return {
