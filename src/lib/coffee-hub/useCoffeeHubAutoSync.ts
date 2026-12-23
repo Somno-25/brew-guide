@@ -8,7 +8,7 @@ import {
   pullAndApplyCoffeeHubDeductions,
 } from './hubSync';
 
-const FOCUS_THROTTLE_MS = 60_000;
+const FOCUS_THROTTLE_MS = 5_000;
 
 export function useCoffeeHubAutoSync(enabled: boolean): void {
   const beansInitialized = useCoffeeBeanStore(state => state.initialized);
@@ -43,11 +43,34 @@ export function useCoffeeHubAutoSync(enabled: boolean): void {
     };
 
     window.addEventListener('focus', handleFocus);
+    window.addEventListener('pageshow', handleFocus);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
+    let capRemove: (() => Promise<void>) | null = null;
+    let cancelled = false;
+    void import('@capacitor/app')
+      .then(({ App }) =>
+        App.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) triggerPull(false);
+        })
+      )
+      .then(handle => {
+        if (cancelled) {
+          void handle.remove();
+        } else {
+          capRemove = () => handle.remove();
+        }
+      })
+      .catch(() => {
+        // Non-Capacitor (browser/desktop) runtime
+      });
+
     return () => {
+      cancelled = true;
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('pageshow', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (capRemove) void capRemove();
     };
   }, [enabled, beansInitialized]);
 }
